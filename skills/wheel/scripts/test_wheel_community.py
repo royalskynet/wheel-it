@@ -124,7 +124,7 @@ def test_receipt_opens_the_registry_gate():
               "one receipt line, outcomes preserved")
         check(wc.receipt_line(entry["sources"]) == "gh_issues ok 1｜hn no-results｜reddit rate-limited",
               "receipt line reads the same as the ledger")
-        p = regtest.run("add", "採用", "q", "pick", 90, registry=reg, ledger=led)
+        p = regtest.run("add", "借鏡", "q", "pick", 90, registry=reg, ledger=led)
         check(p.returncode == 0 and "社群收據：" in p.stdout,
               "a receipt this script wrote is accepted by wheel_registry add")
 

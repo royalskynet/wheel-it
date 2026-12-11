@@ -40,7 +40,7 @@ python3 <本 skill 目錄>/scripts/wheel_registry.py find "<關鍵字1>" "<關�
 
 - **本機**：`which`／`--help`／已裝依賴／原生設定能否直接解。
 - **官方**：文件 MCP（context7）、官方文件、release notes（版本號以 release 頁為準）；降級 `site:<官方域>` 網搜。
-- **社群**：`python3 <本 skill 目錄>/scripts/wheel_community.py "<問題或錯誤原文>" "<通用說法>" "<英文說法>"`，一次查 GitHub issues／PRs／Discussions、HN、Stack Overflow、Reddit 並留收據；沒有收據 `add` 不放行。各來源印狀態：`ok`／`no-results` 是有回應，其餘（限流、被擋、連不上、略過）是沒回應，寫進「降級：」，不寫成「沒人提」。讀留言再下結論；幾組說法要換視角；對首選的反證只在帶警示或難回退時查；首選的文件說它建在誰上面就追一層。讀法、停止條件、中文社群與 Reddit 被擋時的補法 → [references/community.md](references/community.md)。
+- **社群**：`python3 <本 skill 目錄>/scripts/wheel_community.py "<問題或錯誤原文>" "<通用說法>" "<英文說法>"`，一次查 GitHub issues／PRs／Discussions、HN、Stack Overflow、Reddit 並留收據；需要社群查證的裁決沒有收據 `add` 不放行（豁免見 §7）。各來源印狀態：`ok`／`no-results` 是有回應，其餘（限流、被擋、連不上、略過）是沒回應，寫進「降級：」，不寫成「沒人提」。讀留言再下結論；幾組說法要換視角；對首選的反證只在帶警示或難回退時查；首選的文件說它建在誰上面就追一層。讀法、停止條件、中文社群與 Reddit 被擋時的補法 → [references/community.md](references/community.md)。
 - **輪子**：`gh search repos "<q>" --sort stars --limit 10`、`gh search code "<API>"`、`npm view`／`pip index versions`／`brew search`。
 - **採用量**（只查進決選的 1–2 個，不是每個候選都查）：`curl -s "https://api.deps.dev/v3/projects/github.com%2F<owner>%2F<repo>"`（stars／授權／OpenSSF）；`https://api.npmjs.org/downloads/point/last-month/<pkg>`、`https://pypistats.org/api/packages/<pkg>/recent`；非套件看 release 下載數或 `brew info`；都沒有寫「採用量不明」。
 
@@ -87,7 +87,7 @@ force 啟用時下一筆裁決只准膠水（禁止自造；pause 模式則先�
 術語：<專業詞｜理論或論文＋URL｜跨域對應；Quick 可省>
 候選：<A ★n 下載/月 活躍/授權> ｜ <B …> ｜ 淘汰：<C：原因>
 官方：<URL 或 無>　社群共識：<一句＋URL（Standard 起兩個來源）；反證：<一句＋URL 或 查無>>
-收據：<wheel_community.py 印的收據行照抄；Quick 寫「Quick 免」>
+收據：<wheel_community.py 印的收據行照抄；Quick／免查證裁決寫「免收據」>
 社群計票：…（有做才寫）
 警示：<無 或 授權/活躍/難回退…>
 強制：<force on（來源）——沒開就省略這行>
@@ -100,7 +100,7 @@ force 啟用時下一筆裁決只准膠水（禁止自造；pause 模式則先�
 ```bash
 python3 <本 skill 目錄>/scripts/wheel_registry.py add "<裁決>" "<問題一句>" "<首選>" <30|90|180>
 ```
-`add` 要有 120 分鐘內的社群收據（一張收據放行一張卡），沒有回 exit 2：補跑社群軸，不改用 `--quick` 繞過。豁免只有兩種：Quick 深度用 `add --quick …`，裁決只有 不做／換題。`audit` 子指令統計歷來登記的查證狀況。
+`add` 要有 120 分鐘內的社群收據（一張收據放行一張卡），沒有回 exit 2：補跑社群軸，不改用 `--quick` 繞過。豁免三種：Quick 深度用 `add --quick …`；裁決只有 不做／換題；裁決只含 不做／換題／設定／採用 且首選欄未寫「警示」。含 改用／借鏡／自造 或首選帶警示都要收據。`audit` 子指令統計歷來登記的查證狀況。
 裁決只用 §5 的 7 詞，混合用全形 `｜` 串接（`設定｜借鏡`），警示寫進首選欄。`check` 子指令檢查整本登記簿。
 
 腳本不在時 → 照 [references/manual-register.md](references/manual-register.md) 手動登記。

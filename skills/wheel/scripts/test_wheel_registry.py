@@ -488,15 +488,15 @@ def test_force_refuses_bad_args_and_survives_a_broken_file(fails):
 def test_add_needs_a_fresh_community_receipt(fails):
     with tempfile.TemporaryDirectory() as tmp:
         reg, led = registry(tmp, "r.tsv"), registry(tmp, "ledger.jsonl")
-        p = run("add", "採用", "q", "pick", 90, registry=reg, ledger=led)
+        p = run("add", "借鏡", "q", "pick", 90, registry=reg, ledger=led)
         eq(p.returncode, 2, "add without any receipt is refused", fails)
         ok("wheel_community.py" in p.stderr, "the refusal names the command to run", fails)
         eq(rows_of(reg), [], "a refused add writes no row", fails)
         write_rows(led, [receipt(minutes_ago=600)])
-        eq(run("add", "採用", "q", "pick", 90, registry=reg, ledger=led).returncode, 2,
+        eq(run("add", "借鏡", "q", "pick", 90, registry=reg, ledger=led).returncode, 2,
            "a receipt older than the window is refused", fails)
         write_rows(led, ["not json", receipt(minutes_ago=5)])
-        p = run("add", "採用", "q", "pick", 90, registry=reg, ledger=led)
+        p = run("add", "借鏡", "q", "pick", 90, registry=reg, ledger=led)
         ok(p.returncode == 0 and "社群收據：" in p.stdout and "reddit rate-limited" in p.stdout,
            "a fresh receipt passes and its outcomes are echoed", fails)
         eq(len(rows_of(reg)), 1, "the accepted add wrote one row", fails)
@@ -516,17 +516,24 @@ def test_add_gate_exemptions_and_degraded(fails):
         for v in ("不做", "換題", "不做｜換題"):
             eq(run("add", v, "q", "none", 30, registry=reg, ledger=led).returncode, 0,
                "%s ends before any search and is exempt" % v, fails)
-        eq(run("add", "不做｜自造", "q", "x", 30, registry=reg, ledger=led).returncode, 2,
+        for v in ("設定", "採用", "設定｜採用"):
+            eq(run("add", v, "q", "pick", 30, registry=reg, ledger=led).returncode, 0,
+               "%s without a warning is exempt under the lean community lane" % v, fails)
+        eq(run("add", "採用", "q", "pick（警示：一年沒維護）", 30, registry=reg, ledger=led).returncode, 2,
+           "採用 with a warning still needs a receipt", fails)
+        eq(run("add", "設定｜借鏡", "q", "pick", 30, registry=reg, ledger=led).returncode, 2,
            "a mixed verdict with a searched part is not exempt", fails)
+        eq(run("add", "不做｜自造", "q", "x", 30, registry=reg, ledger=led).returncode, 2,
+           "a mixed verdict with 自造 is not exempt", fails)
         eq(run("add", "--quick", "胡說", "q", "x", 30, registry=reg, ledger=led).returncode, 2,
            "--quick does not excuse a bad verdict", fails)
         with open(led, "a", encoding="utf-8") as fh:
             fh.write(receipt(gh_issues="ok", hn="unreachable", reddit="blocked") + "\n")
-        p = run("add", "採用", "q", "pick", 90, registry=reg, ledger=led)
+        p = run("add", "借鏡", "q", "pick", 90, registry=reg, ledger=led)
         ok(p.returncode == 0 and "社群軸降級" in p.stdout,
            "one answering source passes but is called degraded", fails)
         p = run("audit", ledger=led)
-        ok(p.returncode == 0 and "quick 1" in p.stdout and "no-search 3" in p.stdout
+        ok(p.returncode == 0 and "quick 1" in p.stdout and "no-search 6" in p.stdout
            and "degraded 1" in p.stdout and "searched 0" in p.stdout,
            "audit counts how each card was backed", fails)
         eq(run("check", registry=reg).returncode, 0, "gated rows still pass check", fails)
@@ -575,7 +582,8 @@ def main():
           "violation by line and passes a clean file, default path honours "
           "WHEEL_REGISTRY then HOME, exit codes 0/1/2 stay distinct, force mode "
           "bans 自造 / pause offers 3 ways out / broken flag fails open, add needs a "
-          "fresh community receipt (quick / 不做 / 換題 exempt, one source = degraded)"
+          "fresh community receipt for non-exempt verdicts (quick / 不做 / 換題 / "
+          "no-warning 設定 or 採用 exempt, one source = degraded)"
           % (len(CHECKS), 24, len(BAD_VERDICTS), len(BAD_DAYS)))
 
 

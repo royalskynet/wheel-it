@@ -94,7 +94,8 @@ USAGE = """wheel_registry -- 輪子卡登記簿（skills/wheel/SKILL.md 第 0 �
   add [--quick] <verdict> <problem> <choice> <30|90|180>
                                       登記一筆，review_by = 今天 + 天數
                                       要有 120 分鐘內的社群收據（先跑 wheel_community.py），一張收據只放行一張卡；
-                                      Quick 深度加 --quick 豁免；裁決只有 不做／換題 也豁免
+                                      豁免：Quick 深度加 --quick；純 不做／換題；只含 不做／換題／設定／採用
+                                      且首選欄無「警示」
   audit                               統計登記時的查證狀況（searched／degraded／quick／no-search）
   check                               逐列檢查欄數／日期／verdict；全對印 ok <列數> rows
   force on <manual|auto> <reason>      開 force mode（§6.5）：下一筆裁決收窄為 不做／換題／設定／採用／改用／借鏡
@@ -324,11 +325,11 @@ def cmd_add(args):
         # 免查證登記：不做／換題本來就豁免；設定／採用在社群軸按需制下多數不跑社群，
         # 無警示（首選欄沒寫「警示」）也豁免；帶警示仍需收據。
         parts = verdict.split(VERDICT_SEP)
-        if all(part in NO_SEARCH_VERDICTS for part in parts) or \
-           (all(part in ("不做", "換題", "設定", "採用") for part in parts) and "警示" not in choice):
-            mode = "no-search"
-        elif quick:
+        if quick:
             mode = "quick"
+        elif all(part in NO_SEARCH_VERDICTS for part in parts) or \
+             (all(part in ("不做", "換題", "設定", "採用") for part in parts) and "警示" not in choice):
+            mode = "no-search"
         else:
             receipt = fresh_receipt()
             if receipt is None:
