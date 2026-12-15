@@ -31,6 +31,15 @@ def check(cond, label):
         FAILS.append(label)
 
 
+def search_without_gh(*args, **kwargs):
+    real = wc.gh_ready
+    wc.gh_ready = lambda *a, **k: False
+    try:
+        return wc.search(*args, **kwargs)
+    finally:
+        wc.gh_ready = real
+
+
 def test_outcomes_keep_failure_apart_from_silence():
     def hits(q, n, r):
         return [wc.item("t " + q, "https://x/" + q)]
@@ -50,7 +59,7 @@ def test_outcomes_keep_failure_apart_from_silence():
     def skipped(q, n, r):
         raise RuntimeError("skipped")
 
-    report = wc.search(["a", "b"], 5, None, sources=(
+    report = search_without_gh(["a", "b"], 5, None, sources=(
         ("hits", hits), ("empty", empty), ("limited", limited), ("down", down),
         ("skipped", skipped), ("refused", refused)))
     got = {k: v["outcome"] for k, v in report.items()}
@@ -121,7 +130,7 @@ def test_reddit_falls_back_to_pullpush_and_marks_it():
 
     wc.http_json = fake
     try:
-        report = wc.search(["jsonrepair quotes"], 5, None, sources=(("reddit", wc.src_reddit),))
+        report = search_without_gh(["jsonrepair quotes"], 5, None, sources=(("reddit", wc.src_reddit),))
     finally:
         wc.http_json = real
     r = report["reddit"]
@@ -148,7 +157,7 @@ def test_reddit_archive_failure_keeps_the_official_outcome():
 
     wc.http_json = fake
     try:
-        report = wc.search(["q"], 5, None, sources=(("reddit", wc.src_reddit),))
+        report = search_without_gh(["q"], 5, None, sources=(("reddit", wc.src_reddit),))
     finally:
         wc.http_json = real
     check(report["reddit"]["outcome"] == "blocked", "archive failure does not replace the official outcome")
@@ -169,7 +178,7 @@ def test_reddit_success_does_not_touch_the_archive():
 
     wc.http_json = fake
     try:
-        report = wc.search(["q"], 5, None, sources=(("reddit", wc.src_reddit),))
+        report = search_without_gh(["q"], 5, None, sources=(("reddit", wc.src_reddit),))
     finally:
         wc.http_json = real
     check(report["reddit"]["outcome"] == "ok" and "via" not in report["reddit"],
