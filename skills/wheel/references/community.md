@@ -19,7 +19,7 @@ python3 <本 skill 目錄>/scripts/wheel_community.py --repo <owner/name> "<錯�
 | `no-results` | 有回應、沒結果 | 可以寫「該來源無人提及」；先換一組說法再信 |
 | `rate-limited`／`blocked`／`unreachable`／`skipped`／`error-*` | 沒回應 | 寫進「降級：」，不得寫成「沒人提」 |
 
-Reddit 匿名搜尋常被擋。被擋時用網搜 `site:reddit.com <q>`、宿主的網頁抓取工具，或已裝的 last30days（Reddit 免金鑰）補，補不到就留在降級。中文社群（V2EX、掘金、知乎、PTT）沒有免登入搜尋 API，題目偏中文圈時同樣用網搜或抓取工具補一輪。
+Reddit 匿名搜尋常被擋；腳本會自動退到 pullpush 公開存檔，並在標題行標明。存檔可能延遲，存檔的 `no-results` 寫卡時要註明是存檔；存檔也失敗才留在降級，並照舊用網搜 `site:reddit.com <q>`、宿主的網頁抓取工具，或已裝的 last30days（Reddit 免金鑰）補，補不到就留在降級。中文社群（V2EX、掘金、知乎、PTT）沒有免登入搜尋 API，題目偏中文圈時同樣用網搜或抓取工具補一輪。
 
 ## 讀結果
 

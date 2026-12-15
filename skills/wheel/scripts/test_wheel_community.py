@@ -95,11 +95,86 @@ def test_parsers_read_each_api_shape():
         "title": "T", "permalink": "/r/x/1", "score": 5, "num_comments": 6,
         "subreddit": "x", "created_utc": 1767312000}}]}})[0]["url"]
         == "https://www.reddit.com/r/x/1", "Reddit")
+    check(wc.parse_pullpush({"data": [{
+        "title": "T", "permalink": "/r/x/1", "score": 5, "num_comments": 6,
+        "subreddit": "x", "created_utc": 1767312000}]})[0]["url"]
+        == "https://www.reddit.com/r/x/1", "pullpush archive rows parse like Reddit rows")
+    check(wc.parse_pullpush(None) == [] and wc.parse_pullpush({}) == [],
+          "empty pullpush payloads are empty, not errors")
     check(wc.parse_gh_discussions({"data": {"search": {"nodes": [None, {
         "title": "T", "url": "u", "upvoteCount": 2, "isAnswered": True,
         "updatedAt": "2026-01-02T00:00:00Z", "comments": {"totalCount": 3}}]}}})[0]["comments"]
         == 3, "GitHub Discussions (null nodes skipped)")
     check(wc.parse_hn({}) == [] and wc.parse_reddit(None) == [], "empty payloads are empty, not errors")
+
+
+def test_reddit_falls_back_to_pullpush_and_marks_it():
+    post = {"title": "A post", "permalink": "/r/x/1", "score": 7, "num_comments": 3,
+            "subreddit": "x", "created_utc": 1767312000}
+    calls, real = [], wc.http_json
+
+    def fake(url):
+        calls.append(url)
+        if "pullpush" in url:
+            return {"data": [post]}
+        raise urllib.error.HTTPError(url, 403, "forbidden", None, None)
+
+    wc.http_json = fake
+    try:
+        report = wc.search(["jsonrepair quotes"], 5, None, sources=(("reddit", wc.src_reddit),))
+    finally:
+        wc.http_json = real
+    r = report["reddit"]
+    check(r["outcome"] == "ok" and r.get("via") == "pullpush",
+          "Reddit 403 falls back to pullpush and says so")
+    check(r["items"] and r["items"][0]["url"] == "https://www.reddit.com/r/x/1",
+          "pullpush fallback keeps Reddit result URLs")
+    check(any("api.pullpush.io" in u and "jsonrepair%20quotes" in u for u in calls),
+          "pullpush archive query is url-encoded")
+    check("經 pullpush 存檔" in wc.render(["jsonrepair quotes"], report),
+          "archive use is visible in rendered output")
+    check(wc.receipt_line({"reddit": {"outcome": "ok", "n": 1, "via": "pullpush"}})
+          == "reddit ok 1 via pullpush", "archive use is visible in the receipt line")
+
+
+def test_reddit_archive_failure_keeps_the_official_outcome():
+    calls, real = [], wc.http_json
+
+    def fake(url):
+        calls.append(url)
+        if "pullpush" in url:
+            raise urllib.error.URLError("down")
+        raise urllib.error.HTTPError(url, 403, "forbidden", None, None)
+
+    wc.http_json = fake
+    try:
+        report = wc.search(["q"], 5, None, sources=(("reddit", wc.src_reddit),))
+    finally:
+        wc.http_json = real
+    check(report["reddit"]["outcome"] == "blocked", "archive failure does not replace the official outcome")
+    check("via" not in report["reddit"], "failed archive use is not marked as a source")
+    check(len(calls) == 2, "archive failure still means both endpoints were tried")
+
+
+def test_reddit_success_does_not_touch_the_archive():
+    post = {"title": "A post", "permalink": "/r/x/1", "score": 7, "num_comments": 3,
+            "subreddit": "x", "created_utc": 1767312000}
+    calls, real = [], wc.http_json
+
+    def fake(url):
+        calls.append(url)
+        if "pullpush" in url:
+            raise AssertionError("archive called")
+        return {"data": {"children": [{"data": post}]}}
+
+    wc.http_json = fake
+    try:
+        report = wc.search(["q"], 5, None, sources=(("reddit", wc.src_reddit),))
+    finally:
+        wc.http_json = real
+    check(report["reddit"]["outcome"] == "ok" and "via" not in report["reddit"],
+          "official Reddit success needs no archive marker")
+    check(not any("pullpush" in u for u in calls), "official Reddit success does not call pullpush")
 
 
 def test_receipt_opens_the_registry_gate():
@@ -134,6 +209,9 @@ def main():
                test_merge_dedupes_and_survives_a_partial_failure,
                test_scrub_strips_what_identifies_the_machine,
                test_parsers_read_each_api_shape,
+               test_reddit_falls_back_to_pullpush_and_marks_it,
+               test_reddit_archive_failure_keeps_the_official_outcome,
+               test_reddit_success_does_not_touch_the_archive,
                test_receipt_opens_the_registry_gate):
         try:
             fn()
@@ -144,7 +222,7 @@ def main():
     if FAILS:
         print("\n%d of %d checks failed" % (len(FAILS), len(CHECKS)))
         return 1
-    print("PASS  %d checks: outcomes, merge, scrub, six parsers, receipt -> registry gate" % len(CHECKS))
+    print("PASS  %d checks: outcomes, merge, scrub, seven parsers, pullpush fallback, receipt -> registry gate" % len(CHECKS))
     return 0
 
 

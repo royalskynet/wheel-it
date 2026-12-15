@@ -13,7 +13,9 @@ answered. Only the first two say anything about the community, so they are kept
 apart: "nothing on Reddit" is a claim this script will not make for a 403.
 
 Sources: GitHub issues, PRs and Discussions (through `gh` when logged in, the
-public search API otherwise), Hacker News (Algolia), Stack Overflow, Reddit.
+public search API otherwise), Hacker News (Algolia), Stack Overflow, Reddit. When
+Reddit's anonymous endpoint does not answer, the pullpush public archive is tried
+instead and archive-backed results are marked as such.
 Queries leave this machine, so home paths, the login name, e-mail addresses and
 long hex strings are stripped from them first.
 
@@ -50,6 +52,7 @@ USAGE = """wheel_community -- 社群軸一次查完並留收據（skills/wheel/S
     --repo   只查這個 repo 的 issues／PRs（已確認元件歸屬的上游）
     --limit  每個來源最多列幾筆（預設 5）
   每個來源印結果與狀態：ok／no-results＝有回應；rate-limited／blocked／unreachable／skipped＝沒回應，不能當成「社群沒人提」
+  Reddit 官方匿名搜尋沒回應時自動改查 pullpush 公開存檔，標題與收據會標示 via pullpush；存檔可能延遲
 收據寫入: %s（環境變數 WHEEL_LEDGER 可改）
 """
 
@@ -166,18 +169,30 @@ def parse_so(data):
     return out
 
 
+def reddit_post_item(d):
+    date = ""
+    if d.get("created_utc"):
+        date = datetime.datetime.fromtimestamp(
+            d["created_utc"], datetime.timezone.utc).date().isoformat()
+    return item(d.get("title"), "https://www.reddit.com%s" % d.get("permalink", ""),
+                votes=d.get("score"), comments=d.get("num_comments"), date=date,
+                state="r/%s" % d.get("subreddit", ""))
+
+
 def parse_reddit(data):
-    out = []
-    for c in ((data or {}).get("data") or {}).get("children", []):
-        d = c.get("data") or {}
-        date = ""
-        if d.get("created_utc"):
-            date = datetime.datetime.fromtimestamp(
-                d["created_utc"], datetime.timezone.utc).date().isoformat()
-        out.append(item(d.get("title"), "https://www.reddit.com%s" % d.get("permalink", ""),
-                        votes=d.get("score"), comments=d.get("num_comments"), date=date,
-                        state="r/%s" % d.get("subreddit", "")))
-    return out
+    return [reddit_post_item(c.get("data") or {})
+            for c in ((data or {}).get("data") or {}).get("children", [])]
+
+
+def parse_pullpush(data):
+    rows = (data or {}).get("data") or []
+    return [reddit_post_item(d or {}) for d in rows]
+
+
+class Via(list):
+    def __init__(self, items=(), via=""):
+        super().__init__(items)
+        self.via = via
 
 
 def src_gh(kind, query, limit, repo):
@@ -215,8 +230,16 @@ def src_so(query, limit, repo):
 
 
 def src_reddit(query, limit, repo):
-    return parse_reddit(http_json("https://www.reddit.com/search.json?sort=relevance&limit=%d&q=%s"
-                                  % (limit, urllib.parse.quote(query))))
+    try:
+        return parse_reddit(http_json("https://www.reddit.com/search.json?sort=relevance&limit=%d&q=%s"
+                                      % (limit, urllib.parse.quote(query))))
+    except Exception as official_error:
+        archive = ("https://api.pullpush.io/reddit/search/submission/?size=%d&q=%s"
+                   % (limit, urllib.parse.quote(query)))
+        try:
+            return Via(parse_pullpush(http_json(archive)), "pullpush")
+        except Exception:
+            raise official_error
 
 
 SOURCES = (
@@ -264,20 +287,29 @@ def search(queries, limit=5, repo=None, sources=SOURCES):
             jobs[name] = [pool.submit(one, fn, q, limit, repo) for q in queries]
         report = {}
         for name, _ in sources:
-            outcome, items = merge([f.result() for f in jobs[name]])
+            results = [f.result() for f in jobs[name]]
+            outcome, items = merge(results)
             report[name] = {"outcome": outcome, "items": items[:limit]}
+            vias = sorted({getattr(got, "via", "") for _, got in results if getattr(got, "via", "")})
+            if vias:
+                report[name]["via"] = "+".join(vias)
     return report
 
 
 def write_receipt(queries, report, repo=None):
     path = ledger_path()
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    sources = {}
+    for n, r in report.items():
+        sources[n] = {"outcome": r["outcome"], "n": len(r["items"])}
+        if r.get("via"):
+            sources[n]["via"] = r["via"]
     entry = {
         "kind": "search",
         "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
         "queries": queries,
         "repo": repo,
-        "sources": {n: {"outcome": r["outcome"], "n": len(r["items"])} for n, r in report.items()},
+        "sources": sources,
         "urls": [it["url"] for r in report.values() for it in r["items"][:2]],
     }
     with open(path, "a", encoding="utf-8", newline="") as fh:
@@ -286,15 +318,17 @@ def write_receipt(queries, report, repo=None):
 
 
 def receipt_line(sources):
-    return "｜".join("%s %s%s" % (n, s["outcome"], (" %d" % s["n"]) if s["n"] else "")
+    return "｜".join("%s %s%s%s" % (n, s["outcome"], (" %d" % s["n"]) if s["n"] else "",
+                                   " via " + s["via"] if s.get("via") else "")
                     for n, s in sources.items())
 
 
 def render(queries, report):
     out = ["查詢：" + " ｜ ".join(queries)]
     for name, r in report.items():
-        out.append("## %s — %s%s" % (name, r["outcome"],
-                                     " %d" % len(r["items"]) if r["items"] else ""))
+        via = "（經 %s 存檔，可能延遲）" % r["via"] if r.get("via") else ""
+        out.append("## %s — %s%s%s" % (name, r["outcome"],
+                                       " %d" % len(r["items"]) if r["items"] else "", via))
         for it in r["items"]:
             meta = [m for m in (it["state"],
                                 "▲%s" % it["votes"] if it["votes"] is not None else "",
