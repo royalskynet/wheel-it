@@ -47,17 +47,34 @@ npx skills add https://github.com/royalskynet/wheel-it --skill wheel
 
 ```bash
 python3 skills/wheel/scripts/wheel_registry.py find "<關鍵字>" "<英文說法>"   # 第 0 步
-python3 skills/wheel/scripts/wheel_registry.py add "設定｜借鏡" "<問題>" "<首選>" 90
+python3 skills/wheel/scripts/wheel_registry.py add [--quick] "設定｜借鏡" "<問題>" "<首選>" 90
+python3 skills/wheel/scripts/wheel_registry.py audit
 python3 skills/wheel/scripts/wheel_registry.py check
+python3 skills/wheel/scripts/wheel_registry.py force status
+python3 skills/wheel/scripts/wheel_registry.py force on <manual|auto> "<原因>"
+python3 skills/wheel/scripts/wheel_registry.py force off
+python3 skills/wheel/scripts/wheel_registry.py force mode <force|pause>
+python3 skills/wheel/scripts/wheel_registry.py force trip "<失敗指紋>"
 ```
 
-五欄 TSV：date、verdict、problem、choice、review_by；檔案在 `~/.wheel/registry.tsv`（可用 `WHEEL_REGISTRY` 覆寫）。純標準庫、無網路。腳本不在時 skill 有 `grep`／`printf` 的等價寫法，`scripts/test_skill.py` 會直接執行那段原文驗證兩邊一致。
+五欄 TSV：date、verdict、problem、choice、review_by；檔案在 `~/.wheel/registry.tsv`（可用 `WHEEL_REGISTRY` 覆寫）。force 狀態在 `~/.wheel/force.json`（`WHEEL_FORCE`），社群收據在 `~/.wheel/ledger.jsonl`（`WHEEL_LEDGER`）。純標準庫、無網路。需要社群查證的 `add` 要有新鮮且未用過的收據，除非是 `--quick` 或豁免的免查證裁決；一張收據只放行一張卡。腳本不在時 skill 有 `grep`／`printf` 的等價寫法，`scripts/test_skill.py` 會直接執行那段原文驗證兩邊一致。
+
+## 社群查詢
+
+```bash
+python3 skills/wheel/scripts/wheel_community.py [--repo owner/name] [--limit N] \
+  "<錯誤原文或問題>" ["<通用說法>" "<英文說法>" ...]
+```
+
+一次查 GitHub issues／PRs／Discussions、Hacker News、Stack Overflow、Reddit，最多四組說法，並寫入 `wheel_registry.py add` 會讀的收據。`ok` 與 `no-results` 代表來源有回應；限流、被擋、連不上、略過都是降級，不能當成「社群沒人提」。Reddit 官方匿名搜尋沒回應時會改查 pullpush 公開存檔，並標示 `via pullpush`。
 
 ## 測試
 
 ```bash
-python3 skills/wheel/scripts/test_wheel_registry.py   # 144 項：文法、過期判定、exit code
-python3 skills/wheel/scripts/test_skill.py            # 30 項：SKILL.md 與 CLI 契約、fallback 可跑
+python3 skills/wheel/scripts/test_wheel_registry.py   # 135 項／25 案：登記簿 CLI 行為
+python3 skills/wheel/scripts/test_wheel_community.py  # 31 項：outcome、parser、pullpush、收據
+python3 skills/wheel/scripts/test_skill.py            # 38 項：SKILL.md 與 CLI 契約、fallback 可跑
+python3 -m pytest skills/wheel/scripts/test_wheel_harness.py -q   # pytest bridge：3 個 runner 測試
 ```
 
 ## 觸發條件

@@ -47,17 +47,34 @@ Use wheel to repair a bug: search the community for the same problem and for rea
 
 ```bash
 python3 skills/wheel/scripts/wheel_registry.py find "<keyword>" "<English term>"   # step 0
-python3 skills/wheel/scripts/wheel_registry.py add "設定｜借鏡" "<problem>" "<choice>" 90
+python3 skills/wheel/scripts/wheel_registry.py add [--quick] "設定｜借鏡" "<problem>" "<choice>" 90
+python3 skills/wheel/scripts/wheel_registry.py audit
 python3 skills/wheel/scripts/wheel_registry.py check
+python3 skills/wheel/scripts/wheel_registry.py force status
+python3 skills/wheel/scripts/wheel_registry.py force on <manual|auto> "<reason>"
+python3 skills/wheel/scripts/wheel_registry.py force off
+python3 skills/wheel/scripts/wheel_registry.py force mode <force|pause>
+python3 skills/wheel/scripts/wheel_registry.py force trip "<fingerprint>"
 ```
 
-Five-column TSV: date, verdict, problem, choice, review_by; stored in `~/.wheel/registry.tsv` (`WHEEL_REGISTRY` overrides). Standard library only, no network. When the script is absent the skill has equivalent `grep`/`printf` fallbacks, and `scripts/test_skill.py` executes that prose verbatim to keep the two in agreement.
+Five-column TSV: date, verdict, problem, choice, review_by; stored in `~/.wheel/registry.tsv` (`WHEEL_REGISTRY` overrides). Force state is `~/.wheel/force.json` (`WHEEL_FORCE`); community receipts are `~/.wheel/ledger.jsonl` (`WHEEL_LEDGER`). Standard library only, no network. A community-checked `add` needs a fresh, unused receipt unless it is `--quick` or an exempt no-search verdict; one receipt opens one card. When the script is absent the skill has equivalent `grep`/`printf` fallbacks, and `scripts/test_skill.py` executes that prose verbatim to keep the two in agreement.
+
+## Community search
+
+```bash
+python3 skills/wheel/scripts/wheel_community.py [--repo owner/name] [--limit N] \
+  "<error text or problem>" ["<plain-language phrasing>" "<English phrasing>" ...]
+```
+
+One run searches GitHub issues / PRs / Discussions, Hacker News, Stack Overflow and Reddit across at most four phrasings, then writes the receipt consumed by `wheel_registry.py add`. `ok` and `no-results` mean the source answered; rate-limit, block, outage and skip outcomes are degradation, not evidence that the community has no solution. If anonymous Reddit search does not answer, the public pullpush archive is tried and marked `via pullpush`.
 
 ## Tests
 
 ```bash
-python3 skills/wheel/scripts/test_wheel_registry.py   # 144 checks: grammar, expiry, exit codes
-python3 skills/wheel/scripts/test_skill.py            # 30 checks: SKILL.md ↔ CLI contract, fallbacks run
+python3 skills/wheel/scripts/test_wheel_registry.py   # 135 checks across 25 cases: registry CLI behavior
+python3 skills/wheel/scripts/test_wheel_community.py  # 31 checks: outcomes, parsers, pullpush, receipt
+python3 skills/wheel/scripts/test_skill.py            # 38 checks: SKILL.md ↔ CLI contract, fallbacks run
+python3 -m pytest skills/wheel/scripts/test_wheel_harness.py -q   # pytest bridge: 3 runner tests
 ```
 
 ## When it triggers / doesn't
