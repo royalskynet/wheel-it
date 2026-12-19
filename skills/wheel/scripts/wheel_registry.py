@@ -144,9 +144,9 @@ def cmd_audit(args):
 
 def append_row(path, fields):
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    old = pathlib.Path(path).read_bytes() if os.path.exists(path) else b""
-    row = ("\n" if old and not old.endswith(b"\n") else "") + "\t".join(fields)
-    with open(path, "a", encoding="utf-8", newline="") as fh: fh.write(row + "\n")
+    with open(path, "ab+") as fh:
+        missing = fh.seek(0, os.SEEK_END) and (fh.seek(-1, os.SEEK_END), fh.read(1))[1] != b"\n"
+        fh.write((("\n" if missing else "") + "\t".join(fields) + "\n").encode("utf-8"))
 
 def cmd_check(args):
     if args: return usage("check 不接受引數")
