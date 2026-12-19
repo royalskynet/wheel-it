@@ -6,7 +6,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-
 __test__ = False
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.join(os.path.dirname(HERE), "SKILL.md")
@@ -14,16 +13,12 @@ CLI = os.path.join(HERE, "wheel_registry.py")
 sys.path.insert(0, HERE)
 import wheel_registry  # noqa: E402
 import test_wheel_registry as regtest  # noqa: E402
-
 CHECKS, FAILS = [], []
-
 def check(cond, label):
     CHECKS.append(label)
     if not cond: FAILS.append(label)
-
 def body():
     with open(SKILL, encoding="utf-8") as fh: return fh.read()
-
 def shell(script, env_extra, cwd):
     env = dict(os.environ)
     env.pop("WHEEL_REGISTRY", None)
@@ -32,7 +27,6 @@ def shell(script, env_extra, cwd):
     env.setdefault("LANG", "C.UTF-8")
     return subprocess.run([shutil.which("bash") or "bash", "-c", script], capture_output=True,
                           text=True, encoding="utf-8", env=env, cwd=cwd)
-
 def fallback_block():
     block = None
     for path in (SKILL, os.path.join(os.path.dirname(HERE), "references", "manual-register.md")):
@@ -47,16 +41,13 @@ def fallback_block():
     for key, value in (("<裁決>", "設定｜借鏡"), ("<問題一句>", "測試問題"), ("<首選>", "首選"), ("<YYYY-MM-DD>", "2099-12-31")):
         block = block.replace(key, value)
     return block
-
 def test_frontmatter(text):
     head = text.split("---")[1] if text.startswith("---") else ""
     check("name: wheel" in head, "frontmatter names the skill wheel")
     desc = re.search(r"description:\s*(.+)", head)
     check(bool(desc) and len(desc.group(1)) >= 40, "frontmatter description is long enough to route on")
-
 def test_three_sections(text):
     for needle in ("**決策**", "**輪子**", "**逆向**", "§3.5"): check(needle in text, "the three jobs table names %s" % needle)
-
 def test_reverse_is_conditional(text):
     m = re.search(r"### 3\.5[^\n]*\n(.*?)\n## 4\.", text, re.S)
     check(bool(m), "§3.5 has a body ending at §4")
@@ -66,16 +57,13 @@ def test_reverse_is_conditional(text):
           "§3.5 runs only when the context needs it; the jobs table marks it 「情境需要或使用者要求，不是每次」")
     check("DRM" in intro and "有權" in intro, "§3.5 keeps the legal boundary (owned/allowed targets, no DRM)")
     check("Full＋逆向" in text, "the depth table has the reverse row")
-
 def test_verdicts_line_up(text):
     for verdict in wheel_registry.VERDICTS: check(verdict in text, "skill spells verdict %s" % verdict)
     check(wheel_registry.VERDICT_SEP in text, "skill uses the full-width ｜ separator")
-
 def test_literal_paths_resolve(text):
     check(text.count("wheel_registry.py") >= 2, "skill names wheel_registry.py at step 0 and §7")
     check("本 skill 目錄" in text, "skill gives a relative way to reach the CLI")
     check(os.path.isfile(CLI), "shipped registry CLI exists next to this test")
-
 def test_fallback_commands_run(text):
     with tempfile.TemporaryDirectory() as tmp:
         reg = os.path.join(tmp, ".wheel", "registry.tsv")
@@ -98,15 +86,12 @@ def test_fallback_commands_run(text):
         written = os.path.join(tmp, ".wheel", "registry.tsv")
         r = regtest.run("find", "測試問題", registry=written)
         check(r.returncode == 0 and "[有效] " in r.stdout, "CLI find reads the fallback's rows")
-
 def test_no_stale_host_names(text):
     for name in ("genie-harness", "~/.hermes", "coding-hermes"): check(name not in text, "skill does not name %s" % name)
-
 def test_reference_links_resolve(text):
     base = os.path.dirname(SKILL)
     for target in re.findall(r"\]\((references/[^)]+)\)", text):
         check(os.path.isfile(os.path.join(base, target)), "reference link exists: %s" % target)
-
 def main():
     text = body()
     for fn in (test_frontmatter, test_three_sections, test_reverse_is_conditional, test_verdicts_line_up,
@@ -119,5 +104,4 @@ def main():
     print("PASS  %d checks: frontmatter, three jobs, §3.5 conditional + legal, verdicts, paths, grep and printf fallbacks "
           "(newline-safe, grammar-clean, findable) agree with the CLI, reference links resolve" % len(CHECKS))
     return 0
-
 if __name__ == "__main__": sys.exit(main())
