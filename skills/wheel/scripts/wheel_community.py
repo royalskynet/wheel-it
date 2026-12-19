@@ -3,7 +3,7 @@
 ok/no-results 才是有回應；rate-limited/blocked/unreachable/skipped 都不能寫成
 「社群沒人提」。查詢送出前去掉家目錄、登入名、email、長 hex。標準庫單檔。
 """
-import concurrent.futures, contextlib, datetime, getpass, gzip, json, os, re, shutil, subprocess, sys
+import concurrent.futures, contextlib, datetime, getpass, gzip, json, os, re, shutil, subprocess as sp, sys
 import urllib.error, urllib.parse, urllib.request
 DEFAULT_LEDGER = os.path.join(os.path.expanduser("~"), ".wheel", "ledger.jsonl")
 TIMEOUT, UA, ANSWERED, MAX_QUERIES = 8, "wheel-community/1 (prior-art search)", ("ok", "no-results"), 4
@@ -46,12 +46,12 @@ _GH = None
 def gh_ready():
     global _GH
     if _GH is None:
-        try: _GH=shutil.which("gh") and subprocess.run(["gh","auth","status"],capture_output=1,timeout=TIMEOUT).returncode==0
-        except (OSError, subprocess.SubprocessError): _GH = False
+        try: _GH=bool(shutil.which("gh") and sp.run(["gh","auth","status"],capture_output=1,timeout=TIMEOUT).returncode==0)
+        except (OSError, sp.SubprocessError): _GH = False
     return _GH
 
 def gh_json(args):
-    p = subprocess.run(["gh"]+args,capture_output=1,timeout=TIMEOUT*2,text=True,encoding="utf-8",errors="replace")
+    p = sp.run(["gh"]+args,capture_output=1,timeout=TIMEOUT*2,text=True,encoding="utf-8",errors="replace")
     if p.returncode != 0: raise RuntimeError("rate-limited" if "rate limit" in p.stderr.lower() else "error-gh")
     return json.loads(p.stdout or "null")
 
@@ -77,7 +77,7 @@ def reddit_post_item(d):
                 d.get("num_comments"),epoch_day(d.get("created_utc")),"r/%s" % d.get("subreddit", ""))
 
 def reddit_items(rows): return [reddit_post_item(x or {}) for x in rows or []]
-def parse_reddit(data): return reddit_items([x.get("data") for x in (((data or {}).get("data") or {}).get("children") or [])])
+def parse_reddit(data): return reddit_items([x.get("data") for x in (((data or {}).get("data") or {}).get("children", []))])
 def parse_pullpush(data): return reddit_items((data or {}).get("data"))
 
 class Via(list):
@@ -136,8 +136,8 @@ def summarize(results, limit):
 def search(queries, limit=5, repo=None, sources=SOURCES):
     gh_ready()
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-        return {name: summarize([f.result() for f in (pool.submit(one, fn, q, limit, repo) for q in queries)], limit)
-                for name, fn in sources}
+        jobs = {name: [pool.submit(one, fn, q, limit, repo) for q in queries] for name, fn in sources}
+        return {name: summarize([f.result() for f in jobs[name]], limit) for name, _ in sources}
 
 def write_receipt(queries, report, repo=None):
     os.makedirs(os.path.dirname((path := ledger_path())) or ".", exist_ok=True)
@@ -177,10 +177,10 @@ def main(argv):
     queries = [q for q in (scrub(q) for q in queries) if q][:MAX_QUERIES]
     if not queries: return emit(sys.stderr, USAGE % (MAX_QUERIES, ledger_path()), 2)
     report = search(queries, limit, repo)
-    print(render(queries, report) + "\n收據：%s\n有回應的來源 %d 個（%s）。沒回應的來源不算「社群沒人提」，卡片「降級：」照寫。"
-          % (receipt_line((entry := write_receipt(queries, report, repo))["sources"]),
-             len(answered:=[n for n,s in entry["sources"].items()if s["outcome"]in ANSWERED]),"、".join(answered)or"無"))
+    entry = (print(render(queries, report)), write_receipt(queries, report, repo))[1]
+    answered = [n for n, s in entry["sources"].items() if s["outcome"] in ANSWERED]
+    print("\n收據：%s\n有回應的來源 %d 個（%s）。沒回應的來源不算「社群沒人提」，卡片「降級：」照寫。"
+          % (receipt_line(entry["sources"]), len(answered), "、".join(answered) or "無"))
     return 0
 
-if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+if __name__ == "__main__": sys.exit(main(sys.argv))

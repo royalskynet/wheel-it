@@ -2,7 +2,7 @@
 """wheel registry — 輪子卡登記簿 CLI。標準庫單檔，五個 TAB 欄位：
 date、verdict、problem、choice、review_by；寫入時守語法，check 只回報不改寫。
 """
-import collections, contextlib, datetime, json, os, pathlib, re, sys
+import collections, contextlib, datetime, io, json, os, pathlib, re, sys
 
 VERDICTS, VERDICT_SEP, COLUMNS = ("不做", "換題", "設定", "採用", "改用", "借鏡", "自造"), "｜", 5
 VD, DAY_CHOICES, DATE_RE = " / ".join(VERDICTS), ("30", "90", "180"), re.compile(r"\A\d{4}-\d{2}-\d{2}\Z")
@@ -59,7 +59,7 @@ def today(): return datetime.date.today()
 
 def read_ledger():
     text = catch(lambda: pathlib.Path(ledger_path()).read_text(encoding="utf-8", errors="replace"), "", OSError)
-    return [e for e in map(json_obj, text.splitlines()) if e is not None]
+    return [e for e in map(json_obj, io.StringIO(text, newline=None)) if e is not None]
 
 def fresh_receipt():
     ledger, entry = (lambda l: (l, next((e for e in reversed(l) if e.get("kind") == "search"), None)))(read_ledger())
