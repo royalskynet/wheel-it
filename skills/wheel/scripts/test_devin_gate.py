@@ -418,6 +418,55 @@ def main():
         root = Path(tmp)
         state = root / "state"
         project = root / "project"
+        (project / "app").mkdir(parents=True)
+        cmd = "cd app &&\nprintf '%s\n' 'print(1)' > new.py"
+        rc, out, err = run_gate(payload("exec", {"command": cmd}), state, project)
+        check(out.get("decision") == "block", "a newline after && keeps the cd target for the next command")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        (project / "app").mkdir(parents=True)
+        cmd = "cd app && printf '%s\n' 'print(1)' | tee new.py"
+        rc, out, err = run_gate(payload("exec", {"command": cmd}), state, project)
+        check(out.get("decision") == "block", "pipeline tee output inherits the pipeline working directory")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        (project / "app").mkdir(parents=True)
+        cmd = "cd app && printf '%s\n' 'print(1)' | cat > new.py"
+        rc, out, err = run_gate(payload("exec", {"command": cmd}), state, project)
+        check(out.get("decision") == "block", "pipeline tail redirection inherits the pipeline working directory")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        (project / "app").mkdir()
+        (project / "existing.py").write_text("print(1)\n", encoding="utf-8")
+        cmd = "cd app | cat && printf '\n' >> existing.py"
+        rc, out, err = run_gate(payload("exec", {"command": cmd}), state, project)
+        check(out == {}, "cd inside a pipeline does not change the parent directory")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        app = project / "app"
+        app.mkdir(parents=True)
+        (app / "existing.py").write_text("print(1)\n", encoding="utf-8")
+        cmd = "test -d app && cd app && printf '\n' >> existing.py"
+        rc, out, err = run_gate(payload("exec", {"command": cmd}), state, project)
+        check(out == {}, "cd later in an initial && chain still sets the working directory")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
         project.mkdir()
         existing = project / "hello.py"
         existing.write_text("print('old')\n", encoding="utf-8")

@@ -292,7 +292,9 @@ def shell_segments(command):
         if kind == "op" and token in CONTROL_OPERATORS:
             if tokens:
                 yield tokens, separator
-            separator = token
+                separator = token
+            elif not (token == ";" and separator in ("&&", "||", "|", "|&")):
+                separator = token
             tokens = []
         else:
             tokens.append((token, kind))
@@ -441,21 +443,29 @@ def adjusted_redirect_paths(command):
     segments = list(shell_segments(command))
     if not segments:
         return []
-    first_cd = cd_target(segments[0][0])
-    if first_cd is None:
-        return [path for tokens, _separator in segments for path in segment_redirect_paths(tokens)]
 
-    current_base = first_cd
+    pipe_separators = {"|", "|&"}
+    current_base = None
     chain = True
+    cd_seen = False
+    pipeline_cwd = None
     adjusted = []
     for index, (tokens, separator) in enumerate(segments):
-        if index == 0:
-            cwd = None
-        elif chain and separator == "&&":
-            cwd = current_base
+        next_separator = segments[index + 1][1] if index + 1 < len(segments) else None
+        in_pipeline = separator in pipe_separators or next_separator in pipe_separators
+
+        if separator in pipe_separators:
+            cwd = pipeline_cwd
         else:
-            cwd = UNKNOWN_CD
-            chain = False
+            if index == 0 or not cd_seen:
+                cwd = None
+            elif chain and separator == "&&":
+                cwd = current_base
+            else:
+                cwd = UNKNOWN_CD
+                chain = False
+            if in_pipeline:
+                pipeline_cwd = cwd
 
         for path in segment_redirect_paths(tokens):
             expanded = os.path.expandvars(os.path.expanduser(path))
@@ -464,13 +474,13 @@ def adjusted_redirect_paths(command):
             elif cwd is not UNKNOWN_CD:
                 adjusted.append(os.path.join(cwd, path))
 
-        if chain:
+        backgrounded = next_separator == "&"
+        if not in_pipeline and not backgrounded:
             target = cd_target(tokens)
-            if target is UNKNOWN_CD:
-                current_base = UNKNOWN_CD
-            elif target is not None:
-                base = None if index == 0 else cwd
-                current_base = resolve_cd(base, target)
+            if target is not None:
+                cd_seen = True
+                current_base = resolve_cd(cwd, target)
+                chain = True
     return adjusted
 
 
