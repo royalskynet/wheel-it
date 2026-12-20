@@ -85,7 +85,7 @@ python3 skills/wheel/scripts/test_wheel_registry.py   # 137 checks across 27 cas
 python3 skills/wheel/scripts/test_wheel_community.py  # 35 checks: outcomes, parsers, pullpush, receipt
 python3 skills/wheel/scripts/test_skill.py            # 38 checks: SKILL.md ↔ CLI contract, fallbacks run
 python3 skills/wheel/scripts/test_devin_plugin.py      # 15 checks: Devin plugin manifest, hook wiring, rule, docs
-python3 skills/wheel/scripts/test_devin_gate.py        # 59 checks: gate decisions, escape valve, fail-open
+python3 skills/wheel/scripts/test_devin_gate.py        # 66 checks: gate decisions, escape valve, fail-open
 python3 -m pytest skills/wheel/scripts/test_wheel_harness.py -q   # pytest bridge: 5 runner tests
 ```
 

@@ -339,6 +339,54 @@ def main():
         state = root / "state"
         project = root / "project"
         project.mkdir()
+        cmd = "cat 0<<'EOF' > lookup.sh\npython3 skills/wheel/scripts/wheel_registry.py find date\nEOF"
+        rc, out, err = run_gate(payload("exec", {"command": cmd}), state, project)
+        check(out.get("decision") == "block", "a lookup example inside a numbered heredoc does not observe wheel")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        (project / "notes.md").write_text("notes\n", encoding="utf-8")
+        cmd = "cat 0<<'EOF' > notes.md\nnpm install lodash\nEOF"
+        rc, out, err = run_gate(payload("exec", {"command": cmd}), state, project)
+        check(out == {}, "an install example inside a numbered heredoc is not an install")
+        rc, out, err = run_gate(payload("exec", {"command": "npm install lodash"}), state, project)
+        check(out.get("decision") == "block", "the first real install after a numbered heredoc is still gated")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        cmd = 'cd "$dir" && printf "print(1)\n" > maybe-new.py'
+        rc, out, err = run_gate(payload("exec", {"command": cmd}), state, project)
+        check(out == {}, "an unknown cd target does not use the original directory as evidence")
+        rc, out, err = run_gate(payload("write", {"file_path": str(project / "after_dynamic_cd.py")}), state, project)
+        check(out.get("decision") == "block", "first source write after an unknown cd is still gated")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        rc, out, err = run_gate(payload("exec", {"command": "uv add -- requests"}), state, project)
+        check(out.get("decision") == "block", "packages after an option terminator still count")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        rc, out, err = run_gate(payload("exec", {"command": "cat <> created.py"}), state, project)
+        check(out.get("decision") == "block", "read-write redirection that creates a source file is gated")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
         existing = project / "hello.py"
         existing.write_text("print('old')\n", encoding="utf-8")
         one_line = "printf '%s\n' 'print(1)' > hello.py"

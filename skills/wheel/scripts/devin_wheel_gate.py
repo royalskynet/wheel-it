@@ -18,10 +18,11 @@ DOC_SUFFIXES = (".md", ".txt", ".rst")
 TEST_PATH = re.compile(r"(?:^|/)(?:tests?/|test_[^/]*$|[^/]*[._]test\.[^/]*$)", re.I)
 ADD_FILE = re.compile(r"^\*\*\* Add File: *(.+?) *$", re.M)
 CONTROL_OPERATORS = {";", "&", "&&", "|", "||", "|&"}
-FILE_REDIRECTS = (">", ">>", "&>", "&>>", ">|")
+FILE_REDIRECTS = (">", ">>", "&>", "&>>", ">|", "<>")
 USER_SLASH_WHEEL = re.compile(r"^/(?:[A-Za-z0-9_.-]+:)?wheel(?:\s|$)", re.I)
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 PYTHON_EXE = re.compile(r"^python(?:\d(?:\.\d+)?)?$")
+UNKNOWN_CD = object()
 REASON = (
     "wheel gate: this is a build, dependency, or decision step, and no prior-art "
     "search has run in this Devin session. Invoke the wheel skill first "
@@ -71,10 +72,6 @@ def strings(value):
     elif isinstance(value, list):
         for item in value:
             yield from strings(item)
-
-
-def words(tokens):
-    return [text for text, kind in tokens if kind == "word"]
 
 
 def redirect_operator(token):
@@ -259,7 +256,7 @@ def heredoc_starts(line):
     tokens = lex_shell(line)
     starts = []
     for index, (token, kind) in enumerate(tokens[:-1]):
-        if kind != "op" or token != "<<":
+        if kind != "op" or re.sub(r"^[0-9]+", "", token) != "<<":
             continue
         delimiter, delimiter_kind = tokens[index + 1]
         if delimiter_kind != "word":
@@ -304,14 +301,18 @@ def shell_tokens(command):
 def args_after_options(args, valued=()):
     out = []
     skip = 0
+    options_done = False
     for arg in args:
         if skip:
             skip -= 1
             continue
-        if arg in valued:
+        if not options_done and arg == "--":
+            options_done = True
+            continue
+        if not options_done and arg in valued:
             skip = 1
             continue
-        if not arg.startswith("-"):
+        if options_done or not arg.startswith("-"):
             out.append(arg)
     return out
 
@@ -409,17 +410,23 @@ def leading_cd(command):
             separator = token
             break
         if kind == "op":
-            return None
+            continue
         tokens.append(token)
     else:
         return None
-    if separator == "&&" and len(tokens) == 2 and tokens[0] == "cd":
-        return tokens[1]
+    if tokens and tokens[0] == "cd":
+        if separator == "&&" and len(tokens) == 2:
+            target = tokens[1]
+            if not any(char in target for char in "$`?*["):
+                return target
+        return UNKNOWN_CD
     return None
 
 
 def adjust_for_cd(paths, command):
     base = leading_cd(command)
+    if base is UNKNOWN_CD:
+        return [path for path in paths if os.path.isabs(os.path.expandvars(os.path.expanduser(path)))]
     if not base:
         return paths
     adjusted = []
