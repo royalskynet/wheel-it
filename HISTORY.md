@@ -78,3 +78,7 @@ Layer 2 找輪子與查證抽成獨立 `skills/wheel/`（三軸＋深度分級�
 3. **除錯題自動走 fix。** 題目本身是錯誤訊息或故障症狀就照 `references/fix.md` 跑，不必明打 `/wheel fix`。
 4. **`references/community.md`。** 狀態讀法、換視角、追一層、查反證、停止條件。做法借鏡 mvanhorn/last30days-skill、affaan-m/ECC search-first、Emanuelel/dont-reinvent、iagochavarry/who-built-this-before-me、rianczerwinski/prior-art-skill。
 5. **Windows。** CLI 輸出固定 UTF-8；測試把 `USERPROFILE` 一併導向暫存目錄（原本會寫進真實登記簿）、bash 由 PATH 解析（原本會跑到 WSL）、補 `LANG`（Git Bash 的 `grep -i` 在沒有 locale 時會 abort）。
+
+## 2026-12-21 v3.1.0 Devin plugin support
+
+新增 Devin 原生插件包裝：`.devin-plugin/plugin.json` 讓 `devin plugins install royalskynet/wheel-it` 直接安裝；根目錄 `AGENTS.md` 提供精簡 always-on 提醒；`hooks.json` 接 `skills/wheel/scripts/devin_wheel_gate.py`，在 Devin session 內第一個新程式檔、依賴安裝或計畫定案前擋一次，要求先跑 wheel。閘門只看 Devin 的工具名（`exec`／`write`／`apply_patch`／`exit_plan_mode`／`skill`），擋一次後開放，`WHEEL_DEVIN_GATE=0` 可關閉，異常時 fail open。README 中英版補安裝方式；新增 plugin 包裝與閘門行為測試。

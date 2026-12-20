@@ -8,9 +8,19 @@
 
 The coding-agent behavior doctrine (pre-work discipline, research-first, stop-loss, acceptance, dispatch) now lives in [royalskynet/ether-code](https://github.com/royalskynet/ether-code); its `coding-hermes` Layer 2 points back at this repo's `wheel`.
 
-**Skill type:** doc-only discipline, no runtime dependency; ships one standard-library registry CLI.
+**Skill type:** doc-only discipline, no third-party runtime dependency; ships one standard-library registry CLI and an optional Devin hook.
 
 ## Install
+
+### Devin CLI / Devin Cloud
+
+```bash
+devin plugins install royalskynet/wheel-it
+```
+
+The repo ships `.devin-plugin/plugin.json`, a short always-on `AGENTS.md`, and a small `PreToolUse` gate. Devin loads the skill as `/wheel:wheel`, reminds the agent to use it before build-like work, and blocks the first new source file, dependency install, or plan hand-off once until a wheel lookup runs; the gate then opens for the rest of the session. Set `WHEEL_DEVIN_GATE=0` to disable the hook. **Start a new session** after installing.
+
+### skills.sh / Hermes
 
 ```bash
 npx skills add https://github.com/royalskynet/wheel-it --skill wheel
@@ -71,10 +81,12 @@ One run searches GitHub issues / PRs / Discussions, Hacker News, Stack Overflow 
 ## Tests
 
 ```bash
-python3 skills/wheel/scripts/test_wheel_registry.py   # 135 checks across 25 cases: registry CLI behavior
-python3 skills/wheel/scripts/test_wheel_community.py  # 31 checks: outcomes, parsers, pullpush, receipt
+python3 skills/wheel/scripts/test_wheel_registry.py   # 137 checks across 27 cases: registry CLI behavior
+python3 skills/wheel/scripts/test_wheel_community.py  # 35 checks: outcomes, parsers, pullpush, receipt
 python3 skills/wheel/scripts/test_skill.py            # 38 checks: SKILL.md ↔ CLI contract, fallbacks run
-python3 -m pytest skills/wheel/scripts/test_wheel_harness.py -q   # pytest bridge: 3 runner tests
+python3 skills/wheel/scripts/test_devin_plugin.py      # 14 checks: Devin plugin manifest, hook wiring, rule, docs
+python3 skills/wheel/scripts/test_devin_gate.py        # 17 checks: gate decisions, escape valve, fail-open
+python3 -m pytest skills/wheel/scripts/test_wheel_harness.py -q   # pytest bridge: 5 runner tests
 ```
 
 ## When it triggers / doesn't

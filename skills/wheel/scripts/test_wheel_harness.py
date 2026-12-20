@@ -12,3 +12,5 @@ def run_script(filename):
 def test_wheel_registry_runner(): run_script("test_wheel_registry.py")
 def test_skill_runner(): run_script("test_skill.py")
 def test_wheel_community_runner(): run_script("test_wheel_community.py")
+def test_devin_plugin_runner(): run_script("test_devin_plugin.py")
+def test_devin_gate_runner(): run_script("test_devin_gate.py")

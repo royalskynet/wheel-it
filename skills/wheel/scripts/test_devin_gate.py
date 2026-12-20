@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Self-check for the Devin PreToolUse wheel gate."""
+import json
+import os
+import subprocess
+import sys
+import shutil
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+GATE = HERE / "devin_wheel_gate.py"
+CHECKS, FAILS = [], []
+
+
+def check(cond, label):
+    CHECKS.append(label)
+    if not cond:
+        FAILS.append(label)
+
+
+def run_gate(payload, state_dir, project_dir, extra_env=None):
+    env = dict(os.environ)
+    env["WHEEL_GATE_STATE_DIR"] = str(state_dir)
+    env["DEVIN_PROJECT_DIR"] = str(project_dir)
+    env.pop("WHEEL_DEVIN_GATE", None)
+    if extra_env:
+        env.update(extra_env)
+    proc = subprocess.run(
+        [sys.executable, str(GATE)],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
+    )
+    try:
+        out = json.loads(proc.stdout) if proc.stdout.strip() else {}
+    except json.JSONDecodeError:
+        out = {"decode-error": proc.stdout}
+    return proc.returncode, out, proc.stderr
+
+
+def payload(tool_name, tool_input=None, session_id="s1"):
+    return {"session_id": session_id, "tool_name": tool_name, "tool_input": tool_input or {}}
+
+
+def main():
+    check(GATE.is_file(), "Devin gate script exists")
+    if not GATE.is_file():
+        print("FAIL  Devin gate script exists")
+        return 1
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+
+        new_file = project / "src" / "new.py"
+        rc, out, err = run_gate(payload("write", {"file_path": str(new_file)}), state, project)
+        check(rc == 0 and out.get("decision") == "block" and "wheel" in out.get("reason", "").lower(),
+              "first new source file is blocked with a wheel instruction")
+        rc, out, err = run_gate(payload("write", {"file_path": str(new_file)}), state, project)
+        check(rc == 0 and out == {}, "second gated write after a block is allowed (escape valve)")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        existing = project / "existing.py"
+        existing.write_text("print('ok')\n", encoding="utf-8")
+        rc, out, err = run_gate(payload("write", {"file_path": str(existing)}), state, project)
+        check(out == {}, "overwriting an existing file is not gated")
+        note = project / "note.md"
+        rc, out, err = run_gate(payload("write", {"file_path": str(note)}), state, project)
+        check(out == {}, "new markdown notes are not gated")
+        test_file = project / "tests" / "test_new.py"
+        rc, out, err = run_gate(payload("write", {"file_path": str(test_file)}), state, project)
+        check(out == {}, "new test files are not gated")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        rc, out, err = run_gate(payload("exec", {"command": "npm install lodash"}), state, project)
+        check(out.get("decision") == "block", "dependency installation is gated")
+        rc, out, err = run_gate(payload("exec", {"command": "python3 skills/wheel/scripts/wheel_registry.py find date"}), state, project)
+        check(out == {}, "running the wheel registry lookup itself is allowed")
+        rc, out, err = run_gate(payload("write", {"file_path": str(project / "after.py")}), state, project)
+        check(out == {}, "wheel lookup marks the session seen and later writes pass")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        rc, out, err = run_gate(payload("skill", {"skill": "wheel", "command": "invoke"}), state, project)
+        check(out == {}, "invoking the wheel skill is allowed")
+        rc, out, err = run_gate(payload("exit_plan_mode", {}), state, project)
+        check(out == {}, "skill invocation marks the session seen and plan hand-off passes")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        rc, out, err = run_gate(payload("exit_plan_mode", {}), state, project)
+        check(out.get("decision") == "block", "plan hand-off is gated before wheel")
+        rc, out, err = run_gate(payload("exit_plan_mode", {}), state, project)
+        check(out == {}, "plan hand-off escape valve opens after one block")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        heredoc = "cat > new.py <<'PY'\nprint('x')\nPY"
+        rc, out, err = run_gate(payload("exec", {"command": heredoc}), state, project)
+        check(out.get("decision") == "block", "shell heredoc creating a new source file is gated")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        patch = "*** Begin Patch\n*** Add File: added.py\n+print('x')\n*** End Patch"
+        rc, out, err = run_gate(payload("apply_patch", {"patch": patch}), state, project)
+        check(out.get("decision") == "block", "apply_patch adding a source file is gated")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        rc, out, err = run_gate(payload("write", {"file_path": str(project / "off.py")}), state, project, {"WHEEL_DEVIN_GATE": "0"})
+        check(out == {}, "WHEEL_DEVIN_GATE=0 disables the gate")
+
+    hooks_file = HERE.parents[2] / "hooks.json"
+    try:
+        command = json.loads(hooks_file.read_text(encoding="utf-8"))["PreToolUse"][0]["hooks"][0]["command"]
+    except Exception:
+        command = ""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = root / "project"
+        project.mkdir()
+        env = dict(os.environ)
+        env.update({
+            "PLUGIN_ROOT": str(HERE.parents[2]),
+            "WHEEL_GATE_STATE_DIR": str(root / "state"),
+            "DEVIN_PROJECT_DIR": str(project),
+        })
+        proc = subprocess.run(
+            [shutil.which("sh") or "sh", "-c", command],
+            input=json.dumps(payload("write", {"file_path": str(project / "wired.py")}, "shell-wiring")),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=env,
+        )
+        try:
+            wired = json.loads(proc.stdout) if proc.stdout.strip() else {}
+        except json.JSONDecodeError:
+            wired = {}
+        check(proc.returncode == 0 and wired.get("decision") == "block", "hooks.json command resolves PLUGIN_ROOT and runs the gate")
+
+    for label in FAILS:
+        print("FAIL ", label)
+    if FAILS:
+        print("\n%d of %d checks failed" % (len(FAILS), len(CHECKS)))
+        return 1
+    print("PASS  %d checks: Devin gate blocks first build/decision action, observes wheel, and fails open" % len(CHECKS))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
