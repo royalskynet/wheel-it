@@ -87,6 +87,32 @@ def main():
         project.mkdir()
         rc, out, err = run_gate(payload("exec", {"command": "npm install lodash"}), state, project)
         check(out.get("decision") == "block", "dependency installation is gated")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        rc, out, err = run_gate(payload("exec", {"command": "python3 skills/wheel/scripts/wheel_registry.py audit"}), state, project)
+        check(out == {}, "registry audit itself is allowed")
+        rc, out, err = run_gate(payload("exec", {"command": "npm install lodash"}), state, project)
+        check(out.get("decision") == "block", "registry audit does not open the gate")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        rc, out, err = run_gate(payload("exec", {"command": "cat ~/.wheel/registry.tsv"}), state, project)
+        check(out == {}, "reading the registry file is allowed")
+        rc, out, err = run_gate(payload("exec", {"command": "uv add requests"}), state, project)
+        check(out.get("decision") == "block", "reading the registry file does not open the gate")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
         rc, out, err = run_gate(payload("exec", {"command": "python3 skills/wheel/scripts/wheel_registry.py find date"}), state, project)
         check(out == {}, "running the wheel registry lookup itself is allowed")
         rc, out, err = run_gate(payload("write", {"file_path": str(project / "after.py")}), state, project)
@@ -97,10 +123,85 @@ def main():
         state = root / "state"
         project = root / "project"
         project.mkdir()
+        rc, out, err = run_gate(payload("exec", {"command": "grep -iF -e date ~/.wheel/registry.tsv | tail -5"}), state, project)
+        check(out == {}, "the documented registry grep fallback is observed")
+        rc, out, err = run_gate(payload("write", {"file_path": str(project / "after_grep.py")}), state, project)
+        check(out == {}, "registry grep fallback opens the gate")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        rc, out, err = run_gate(payload("exec", {"command": "uv add requests"}), state, project)
+        check(out.get("decision") == "block", "uv dependency installation is gated")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        rc, out, err = run_gate(payload("exec", {"command": "uv pip install requests"}), state, project)
+        check(out.get("decision") == "block", "uv pip installation is gated")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        rc, out, err = run_gate(payload("exec", {"command": "npm install"}), state, project)
+        check(out.get("decision") == "block", "bare package-manager installation is gated")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        rc, out, err = run_gate(payload("exec", {"command": "pip install -r requirements.txt"}), state, project)
+        check(out.get("decision") == "block", "requirements-file installation is gated")
+        rc, out, err = run_gate(payload("exec", {"command": "pip install --help"}, "help-session"), state, project)
+        check(out == {}, "package-manager help output is not gated")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        example = "echo 'python3 skills/wheel/scripts/wheel_registry.py find date'"
+        rc, out, err = run_gate(payload("exec", {"command": example}), state, project)
+        check(out == {}, "echoing a registry lookup example is allowed")
+        rc, out, err = run_gate(payload("exec", {"command": "npm install lodash"}), state, project)
+        check(out.get("decision") == "block", "echoed registry lookup examples do not open the gate")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        rc, out, err = run_gate(payload("exec", {"command": "echo grep ~/.wheel/registry.tsv"}), state, project)
+        check(out == {}, "echoing a registry grep example is allowed")
+        rc, out, err = run_gate(payload("exec", {"command": "npm install lodash"}), state, project)
+        check(out.get("decision") == "block", "echoed grep examples do not open the gate")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
         rc, out, err = run_gate(payload("skill", {"skill": "wheel", "command": "invoke"}), state, project)
         check(out == {}, "invoking the wheel skill is allowed")
         rc, out, err = run_gate(payload("exit_plan_mode", {}), state, project)
         check(out == {}, "skill invocation marks the session seen and plan hand-off passes")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        rc, out, err = run_gate(payload("skill", {"skill": "pinwheel", "command": "invoke"}), state, project)
+        check(out == {}, "a different skill with wheel in its name is allowed")
+        rc, out, err = run_gate(payload("write", {"file_path": str(project / "pinwheel.py")}), state, project)
+        check(out.get("decision") == "block", "skill names only open the gate on exact wheel identifiers")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -120,6 +221,54 @@ def main():
         heredoc = "cat > new.py <<'PY'\nprint('x')\nPY"
         rc, out, err = run_gate(payload("exec", {"command": heredoc}), state, project)
         check(out.get("decision") == "block", "shell heredoc creating a new source file is gated")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        one_line = "printf '%s\n' 'print(1)' > hello.py"
+        rc, out, err = run_gate(payload("exec", {"command": one_line}), state, project)
+        check(out.get("decision") == "block", "shell redirection creating a new source file is gated")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        rc, out, err = run_gate(payload("exec", {"command": "echo tee tee_example.py"}), state, project)
+        check(out == {}, "echoing tee text is not treated as a file write")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        existing = project / "hello.py"
+        existing.write_text("print('old')\n", encoding="utf-8")
+        one_line = "printf '%s\n' 'print(1)' > hello.py"
+        rc, out, err = run_gate(payload("exec", {"command": one_line}), state, project)
+        check(out == {}, "shell redirection to an existing file is not gated")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        doc = "cat > setup.md <<'EOF'\nnpm install lodash\nEOF"
+        rc, out, err = run_gate(payload("exec", {"command": doc}), state, project)
+        check(out == {}, "install examples inside a markdown heredoc are not gated")
+        rc, out, err = run_gate(payload("exec", {"command": "npm install lodash"}), state, project)
+        check(out.get("decision") == "block", "heredoc document examples do not consume the one-time reminder")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        cmd = "echo '<<EOF'\nnpm install lodash"
+        rc, out, err = run_gate(payload("exec", {"command": cmd}), state, project)
+        check(out.get("decision") == "block", "quoted heredoc text does not hide a later install command")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -150,6 +299,19 @@ def main():
         check(out == {}, "manual /wheel:wheel prompt is observed")
         rc, out, err = run_gate(payload("write", {"file_path": str(project / "after_slash.py")}), state, project)
         check(out == {}, "manual /wheel:wheel prompt opens the gate")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        prompt_payload = payload("unused", {})
+        prompt_payload["hook_event_name"] = "UserPromptSubmit"
+        prompt_payload["prompt"] = "```\n/wheel:wheel quick check\n```"
+        rc, out, err = run_gate(prompt_payload, state, project)
+        check(out == {}, "a slash command inside a prompt code block is ignored")
+        rc, out, err = run_gate(payload("write", {"file_path": str(project / "quoted_example.py")}), state, project)
+        check(out.get("decision") == "block", "slash command examples inside prompt code blocks do not open the gate")
 
     hooks_file = HERE.parents[2] / "hooks.json"
     try:
