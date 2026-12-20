@@ -10,5 +10,16 @@
         }
       ]
     }
+  ],
+  "UserPromptSubmit": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "python3 \"${PLUGIN_ROOT:-${DEVIN_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT}}}/skills/wheel/scripts/devin_wheel_gate.py\"",
+          "timeout": 5
+        }
+      ]
+    }
   ]
 }

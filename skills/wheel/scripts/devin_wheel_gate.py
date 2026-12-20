@@ -21,6 +21,7 @@ ADD_FILE = re.compile(r"^\*\*\* Add File: *(.+?) *$", re.M)
 HEREDOC = re.compile(r"<<-?\s*['\"]?\w")
 SEGMENT = re.compile(r";|&&|\|\||\$\(|`")
 REDIRECT = re.compile(r"(?:(?<![0-9&>])>(?![>&])|\btee\s+(?:-a\s+)?)\s*['\"]?([^\s'\";|&<>]+)")
+USER_SLASH_WHEEL = re.compile(r"(?:^|\s)/(?:[A-Za-z0-9_.-]+:)?wheel(?:\s|$)", re.I)
 REASON = (
     "wheel gate: this is a build, dependency, or decision step, and no prior-art "
     "search has run in this Devin session. Invoke the wheel skill first "
@@ -184,6 +185,14 @@ def hook(raw):
     if not isinstance(tool_input, dict):
         tool_input = {}
     session_id = data.get("session_id")
+
+    if data.get("hook_event_name") == "UserPromptSubmit":
+        if USER_SLASH_WHEEL.search(str(data.get("prompt") or "")):
+            try:
+                mark_seen(session_id)
+            except OSError:
+                pass
+        return None
 
     if ran_wheel(tool_name, tool_input):
         try:

@@ -138,6 +138,19 @@ def main():
         rc, out, err = run_gate(payload("write", {"file_path": str(project / "off.py")}), state, project, {"WHEEL_DEVIN_GATE": "0"})
         check(out == {}, "WHEEL_DEVIN_GATE=0 disables the gate")
 
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        prompt_payload = payload("unused", {})
+        prompt_payload["hook_event_name"] = "UserPromptSubmit"
+        prompt_payload["prompt"] = "/wheel:wheel quick check before building"
+        rc, out, err = run_gate(prompt_payload, state, project)
+        check(out == {}, "manual /wheel:wheel prompt is observed")
+        rc, out, err = run_gate(payload("write", {"file_path": str(project / "after_slash.py")}), state, project)
+        check(out == {}, "manual /wheel:wheel prompt opens the gate")
+
     hooks_file = HERE.parents[2] / "hooks.json"
     try:
         command = json.loads(hooks_file.read_text(encoding="utf-8"))["PreToolUse"][0]["hooks"][0]["command"]

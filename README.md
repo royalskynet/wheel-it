@@ -18,7 +18,7 @@ The coding-agent behavior doctrine (pre-work discipline, research-first, stop-lo
 devin plugins install royalskynet/wheel-it
 ```
 
-The repo ships `.devin-plugin/plugin.json`, a short always-on `AGENTS.md`, and a small `PreToolUse` gate. Devin loads the skill as `/wheel:wheel`, reminds the agent to use it before build-like work, and blocks the first new source file, dependency install, or plan hand-off once until a wheel lookup runs; the gate then opens for the rest of the session. Set `WHEEL_DEVIN_GATE=0` to disable the hook. **Start a new session** after installing.
+The repo ships `.devin-plugin/plugin.json`, a short always-on `AGENTS.md`, and a small `PreToolUse` gate. Devin loads the skill as `/wheel:wheel`, reminds the agent to use it before build-like work, and blocks the first new source file, dependency install, or plan hand-off once until a wheel lookup runs; the gate then opens for the rest of the session. Manual `/wheel…` slash invocations are observed too. Set `WHEEL_DEVIN_GATE=0` to disable the hook. **Start a new session** after installing. Devin plugin hooks are best-effort and fail open, so the gate is a reminder, not a security boundary.
 
 ### skills.sh / Hermes
 
@@ -84,8 +84,8 @@ One run searches GitHub issues / PRs / Discussions, Hacker News, Stack Overflow 
 python3 skills/wheel/scripts/test_wheel_registry.py   # 137 checks across 27 cases: registry CLI behavior
 python3 skills/wheel/scripts/test_wheel_community.py  # 35 checks: outcomes, parsers, pullpush, receipt
 python3 skills/wheel/scripts/test_skill.py            # 38 checks: SKILL.md ↔ CLI contract, fallbacks run
-python3 skills/wheel/scripts/test_devin_plugin.py      # 14 checks: Devin plugin manifest, hook wiring, rule, docs
-python3 skills/wheel/scripts/test_devin_gate.py        # 17 checks: gate decisions, escape valve, fail-open
+python3 skills/wheel/scripts/test_devin_plugin.py      # 15 checks: Devin plugin manifest, hook wiring, rule, docs
+python3 skills/wheel/scripts/test_devin_gate.py        # 19 checks: gate decisions, escape valve, fail-open
 python3 -m pytest skills/wheel/scripts/test_wheel_harness.py -q   # pytest bridge: 5 runner tests
 ```
 

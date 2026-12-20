@@ -81,4 +81,4 @@ Layer 2 找輪子與查證抽成獨立 `skills/wheel/`（三軸＋深度分級�
 
 ## 2026-12-21 v3.1.0 Devin plugin support
 
-新增 Devin 原生插件包裝：`.devin-plugin/plugin.json` 讓 `devin plugins install royalskynet/wheel-it` 直接安裝；根目錄 `AGENTS.md` 提供精簡 always-on 提醒；`hooks.json` 接 `skills/wheel/scripts/devin_wheel_gate.py`，在 Devin session 內第一個新程式檔、依賴安裝或計畫定案前擋一次，要求先跑 wheel。閘門只看 Devin 的工具名（`exec`／`write`／`apply_patch`／`exit_plan_mode`／`skill`），擋一次後開放，`WHEEL_DEVIN_GATE=0` 可關閉，異常時 fail open。README 中英版補安裝方式；新增 plugin 包裝與閘門行為測試。
+新增 Devin 原生插件包裝：`.devin-plugin/plugin.json` 讓 `devin plugins install royalskynet/wheel-it` 直接安裝；根目錄 `AGENTS.md` 提供精簡 always-on 提醒；`hooks.json` 接 `skills/wheel/scripts/devin_wheel_gate.py`，在 Devin session 內第一個新程式檔、依賴安裝或計畫定案前擋一次，要求先跑 wheel。閘門只看 Devin 的工具名（`exec`／`write`／`apply_patch`／`exit_plan_mode`／`skill`），擋一次後開放，`WHEEL_DEVIN_GATE=0` 可關閉，異常時 fail open；UserPromptSubmit 會辨識手動 `/wheel…`，避免已手動跑過還被擋。README 中英版補安裝方式；新增 plugin 包裝與閘門行為測試。

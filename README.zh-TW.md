@@ -18,7 +18,7 @@
 devin plugins install royalskynet/wheel-it
 ```
 
-本 repo 附 `.devin-plugin/plugin.json`、一段精簡的 always-on `AGENTS.md` 與一個小型 `PreToolUse` 閘。Devin 會把 skill 載成 `/wheel:wheel`，提醒 agent 在動手建造前先跑，並在 session 內第一個新程式檔、依賴安裝或計畫定案前擋一次，要求先跑 wheel 查證；擋過一次後本次 session 就不再卡。設 `WHEEL_DEVIN_GATE=0` 可關掉這個 hook。**裝完開新 session** 生效。
+本 repo 附 `.devin-plugin/plugin.json`、一段精簡的 always-on `AGENTS.md` 與一個小型 `PreToolUse` 閘。Devin 會把 skill 載成 `/wheel:wheel`，提醒 agent 在動手建造前先跑，並在 session 內第一個新程式檔、依賴安裝或計畫定案前擋一次，要求先跑 wheel 查證；擋過一次後本次 session 就不再卡。手動打 `/wheel…` 也會被視為已跑過。設 `WHEEL_DEVIN_GATE=0` 可關掉這個 hook。**裝完開新 session** 生效。Devin plugin hook 是 best-effort 且 fail open，所以這個閘是提醒，不是資安邊界。
 
 ### skills.sh／Hermes
 
@@ -84,8 +84,8 @@ python3 skills/wheel/scripts/wheel_community.py [--repo owner/name] [--limit N] 
 python3 skills/wheel/scripts/test_wheel_registry.py   # 137 項／27 案：登記簿 CLI 行為
 python3 skills/wheel/scripts/test_wheel_community.py  # 35 項：outcome、parser、pullpush、收據
 python3 skills/wheel/scripts/test_skill.py            # 38 項：SKILL.md 與 CLI 契約、fallback 可跑
-python3 skills/wheel/scripts/test_devin_plugin.py      # 14 項：Devin plugin manifest、hook 接線、rule、文件
-python3 skills/wheel/scripts/test_devin_gate.py        # 17 項：閘門判定、逃生閥、fail-open
+python3 skills/wheel/scripts/test_devin_plugin.py      # 15 項：Devin plugin manifest、hook 接線、rule、文件
+python3 skills/wheel/scripts/test_devin_gate.py        # 19 項：閘門判定、逃生閥、fail-open
 python3 -m pytest skills/wheel/scripts/test_wheel_harness.py -q   # pytest bridge：5 個 runner 測試
 ```
 

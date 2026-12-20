@@ -40,6 +40,8 @@ def main():
     check(any("devin_wheel_gate.py" in command for command in commands), "PreToolUse hook runs devin_wheel_gate.py")
     check(any("exit_plan_mode" in str(group.get("matcher") or "") for group in pre), "hook matcher covers plan hand-off")
     check((ROOT / "skills" / "wheel" / "scripts" / "devin_wheel_gate.py").is_file(), "Devin gate script exists at the hooked path")
+    prompt_entries = [hook for group in hooks.get("UserPromptSubmit", []) for hook in group.get("hooks", [])]
+    check(any("devin_wheel_gate.py" in str(hook.get("command") or "") for hook in prompt_entries), "UserPromptSubmit observes manual /wheel invocations")
 
     rule_path = ROOT / "AGENTS.md"
     check(rule_path.is_file(), "plugin ships an always-on AGENTS.md rule")
