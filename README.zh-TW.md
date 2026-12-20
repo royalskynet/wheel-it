@@ -85,7 +85,7 @@ python3 skills/wheel/scripts/test_wheel_registry.py   # 137 項／27 案：登�
 python3 skills/wheel/scripts/test_wheel_community.py  # 35 項：outcome、parser、pullpush、收據
 python3 skills/wheel/scripts/test_skill.py            # 38 項：SKILL.md 與 CLI 契約、fallback 可跑
 python3 skills/wheel/scripts/test_devin_plugin.py      # 15 項：Devin plugin manifest、hook 接線、rule、文件
-python3 skills/wheel/scripts/test_devin_gate.py        # 74 項：閘門判定、逃生閥、fail-open
+python3 skills/wheel/scripts/test_devin_gate.py        # 75 項：閘門判定、逃生閥、fail-open
 python3 -m pytest skills/wheel/scripts/test_wheel_harness.py -q   # pytest bridge：5 個 runner 測試
 ```
 

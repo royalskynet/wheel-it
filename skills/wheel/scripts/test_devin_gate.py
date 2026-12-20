@@ -468,6 +468,16 @@ def main():
         state = root / "state"
         project = root / "project"
         project.mkdir()
+        target = project / "absolute-new.py"
+        cmd = f'cd "$dir" && printf "print(1)\n" > {target}'
+        rc, out, err = run_gate(payload("exec", {"command": cmd}), state, project)
+        check(out.get("decision") == "block", "an unknown cd does not hide absolute redirect paths")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
         existing = project / "hello.py"
         existing.write_text("print('old')\n", encoding="utf-8")
         one_line = "printf '%s\n' 'print(1)' > hello.py"

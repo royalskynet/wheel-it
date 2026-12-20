@@ -477,7 +477,11 @@ def adjusted_redirect_paths(command):
         backgrounded = next_separator == "&"
         if not in_pipeline and not backgrounded:
             target = cd_target(tokens)
-            if target is not None:
+            if target is UNKNOWN_CD:
+                cd_seen = True
+                current_base = UNKNOWN_CD
+                chain = True
+            elif target is not None:
                 cd_seen = True
                 current_base = resolve_cd(cwd, target)
                 chain = True
