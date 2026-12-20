@@ -285,16 +285,23 @@ def executable_shell(command):
     return "\n".join(output)
 
 
-def shell_tokens(command):
+def shell_segments(command):
     tokens = []
+    separator = None
     for token, kind in lex_shell(executable_shell(command)):
         if kind == "op" and token in CONTROL_OPERATORS:
             if tokens:
-                yield tokens
-                tokens = []
+                yield tokens, separator
+            separator = token
+            tokens = []
         else:
             tokens.append((token, kind))
     if tokens:
+        yield tokens, separator
+
+
+def shell_tokens(command):
+    for tokens, _separator in shell_segments(command):
         yield tokens
 
 
@@ -359,7 +366,7 @@ def new_paths(tool_name, tool_input):
         return [path for text in strings(tool_input) for path in ADD_FILE.findall(text)]
     if tool_name == "exec":
         command = str(tool_input.get("command") or "")
-        return adjust_for_cd(list(redirect_paths(command)), command)
+        return adjusted_redirect_paths(command)
     return []
 
 
@@ -393,46 +400,77 @@ def tee_paths(tokens):
         index += 1
 
 
+def segment_redirect_paths(tokens):
+    for index, (token, kind) in enumerate(tokens[:-1]):
+        if kind == "op" and output_redirect(token) and tokens[index + 1][1] == "word":
+            yield tokens[index + 1][0]
+    start = command_token_start(tokens)
+    if start < len(tokens) and tokens[start][1] == "word" and os.path.basename(tokens[start][0]) == "tee":
+        yield from tee_paths(tokens[start + 1:])
+
+
 def redirect_paths(command):
     for tokens in shell_tokens(command):
-        for index, (token, kind) in enumerate(tokens[:-1]):
-            if kind == "op" and output_redirect(token) and tokens[index + 1][1] == "word":
-                yield tokens[index + 1][0]
-        start = command_token_start(tokens)
-        if start < len(tokens) and tokens[start][1] == "word" and os.path.basename(tokens[start][0]) == "tee":
-            yield from tee_paths(tokens[start + 1:])
+        yield from segment_redirect_paths(tokens)
 
 
-def leading_cd(command):
-    tokens = []
-    for token, kind in lex_shell(executable_shell(command)):
-        if kind == "op" and token in CONTROL_OPERATORS:
-            separator = token
-            break
-        if kind == "op":
-            continue
-        tokens.append(token)
-    else:
+def cd_target(tokens):
+    args = command_words(tokens)
+    index = 0
+    while index < len(args) and ASSIGNMENT.match(args[index]):
+        index += 1
+    if index >= len(args) or args[index] != "cd":
         return None
-    if tokens and tokens[0] == "cd":
-        if separator == "&&" and len(tokens) == 2:
-            target = tokens[1]
-            if not any(char in target for char in "$`?*["):
-                return target
-        return UNKNOWN_CD
-    return None
+    rest = args[index + 1:]
+    if len(rest) == 1 and not any(char in rest[0] for char in "$`?*["):
+        return rest[0]
+    return UNKNOWN_CD
 
 
-def adjust_for_cd(paths, command):
-    base = leading_cd(command)
+def resolve_cd(base, target):
+    if os.path.isabs(os.path.expandvars(os.path.expanduser(target))):
+        return target
     if base is UNKNOWN_CD:
-        return [path for path in paths if os.path.isabs(os.path.expandvars(os.path.expanduser(path)))]
-    if not base:
-        return paths
+        return UNKNOWN_CD
+    if base is None:
+        return target
+    return os.path.join(base, target)
+
+
+def adjusted_redirect_paths(command):
+    segments = list(shell_segments(command))
+    if not segments:
+        return []
+    first_cd = cd_target(segments[0][0])
+    if first_cd is None:
+        return [path for tokens, _separator in segments for path in segment_redirect_paths(tokens)]
+
+    current_base = first_cd
+    chain = True
     adjusted = []
-    for path in paths:
-        expanded = os.path.expandvars(os.path.expanduser(path))
-        adjusted.append(path if os.path.isabs(expanded) else os.path.join(base, path))
+    for index, (tokens, separator) in enumerate(segments):
+        if index == 0:
+            cwd = None
+        elif chain and separator == "&&":
+            cwd = current_base
+        else:
+            cwd = UNKNOWN_CD
+            chain = False
+
+        for path in segment_redirect_paths(tokens):
+            expanded = os.path.expandvars(os.path.expanduser(path))
+            if os.path.isabs(expanded) or cwd is None:
+                adjusted.append(path)
+            elif cwd is not UNKNOWN_CD:
+                adjusted.append(os.path.join(cwd, path))
+
+        if chain:
+            target = cd_target(tokens)
+            if target is UNKNOWN_CD:
+                current_base = UNKNOWN_CD
+            elif target is not None:
+                base = None if index == 0 else cwd
+                current_base = resolve_cd(base, target)
     return adjusted
 
 

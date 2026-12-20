@@ -386,6 +386,38 @@ def main():
         root = Path(tmp)
         state = root / "state"
         project = root / "project"
+        (project / "app").mkdir(parents=True)
+        cmd = "cd app 2>&1 && printf '%s\n' 'print(1)' > new.py"
+        rc, out, err = run_gate(payload("exec", {"command": cmd}), state, project)
+        check(out.get("decision") == "block", "cd with stderr duplication still gates a new file in the target directory")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        app = project / "app"
+        app.mkdir(parents=True)
+        (project / "err.log").write_text("old\n", encoding="utf-8")
+        (app / "existing.py").write_text("print(1)\n", encoding="utf-8")
+        cmd = "cd app 2>err.log && printf '\n' >> existing.py"
+        rc, out, err = run_gate(payload("exec", {"command": cmd}), state, project)
+        check(out == {}, "the cd command's own redirect stays in the original directory")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        nested = project / "a" / "b"
+        nested.mkdir(parents=True)
+        (nested / "existing.py").write_text("print(1)\n", encoding="utf-8")
+        cmd = "cd a && cd b && printf '\n' >> existing.py"
+        rc, out, err = run_gate(payload("exec", {"command": cmd}), state, project)
+        check(out == {}, "chained simple cd commands use the final directory")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
         project.mkdir()
         existing = project / "hello.py"
         existing.write_text("print('old')\n", encoding="utf-8")
