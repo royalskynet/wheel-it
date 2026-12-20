@@ -295,12 +295,44 @@ def main():
         state = root / "state"
         project = root / "project"
         project.mkdir()
-        cmd = "python3 skills/wheel/scripts/wheel_registry.py \
-find date"
+        cmd = "python3 skills/wheel/scripts/wheel_registry.py " + "\\" + "\n  find date"
         rc, out, err = run_gate(payload("exec", {"command": cmd}), state, project)
-        check(out == {}, "a line-continued registry lookup is observed")
+        check(out == {}, "an indented line-continued registry lookup is observed")
         rc, out, err = run_gate(payload("write", {"file_path": str(project / "continued.py")}), state, project)
         check(out == {}, "line-continued registry lookup opens the gate")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        cmd = "python3 skills/wheel/scripts/wheel_community.py --help > wheel-help.txt"
+        rc, out, err = run_gate(payload("exec", {"command": cmd}), state, project)
+        check(out == {}, "saving wheel help is not a lookup")
+        rc, out, err = run_gate(payload("write", {"file_path": str(project / "after_help.py")}), state, project)
+        check(out.get("decision") == "block", "first source write after saved help is still gated")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        cmd = "uv add --help > uv-add-help.txt"
+        rc, out, err = run_gate(payload("exec", {"command": cmd}), state, project)
+        check(out == {}, "saving uv add help is not an install")
+        rc, out, err = run_gate(payload("exec", {"command": "uv add requests"}), state, project)
+        check(out.get("decision") == "block", "the first real install after saved help is still gated")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        cmd = "python3 skills/wheel/scripts/wheel_community.py 2>community-errors.txt"
+        rc, out, err = run_gate(payload("exec", {"command": cmd}), state, project)
+        check(out == {}, "an adjacent stderr fd is not a lookup query")
+        rc, out, err = run_gate(payload("write", {"file_path": str(project / "after_fd.py")}), state, project)
+        check(out.get("decision") == "block", "first source write after stderr redirect is still gated")
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)

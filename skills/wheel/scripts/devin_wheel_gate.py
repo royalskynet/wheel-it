@@ -77,6 +77,32 @@ def words(tokens):
     return [text for text, kind in tokens if kind == "word"]
 
 
+def redirect_operator(token):
+    bare = re.sub(r"^[0-9]+", "", token)
+    return bool(bare) and all(char in "<>&|" for char in bare) and any(char in "<>" for char in bare)
+
+
+def output_redirect(token):
+    return re.sub(r"^[0-9]+", "", token) in FILE_REDIRECTS
+
+
+def command_words(tokens):
+    """Return words with shell redirections and their targets removed."""
+    out = []
+    index = 0
+    while index < len(tokens):
+        token, kind = tokens[index]
+        if kind == "op":
+            if redirect_operator(token) and index + 1 < len(tokens) and tokens[index + 1][1] == "word":
+                index += 2
+            else:
+                index += 1
+            continue
+        out.append(token)
+        index += 1
+    return out
+
+
 def command_start(tokens):
     index = 0
     while index < len(tokens):
@@ -89,7 +115,7 @@ def command_start(tokens):
 
 
 def script_args(tokens, script_name):
-    tokens = words(tokens)
+    tokens = command_words(tokens)
     start = command_start(tokens)
     if start >= len(tokens):
         return None
@@ -115,7 +141,7 @@ def registry_lookup(tokens):
 
 
 def registry_grep(tokens):
-    tokens = words(tokens)
+    tokens = command_words(tokens)
     start = command_start(tokens)
     if start >= len(tokens) or os.path.basename(tokens[start]) not in ("grep", "rg"):
         return False
@@ -184,8 +210,8 @@ def lex_shell(text):
             if index + 1 < len(text):
                 if text[index + 1] != "\n":
                     buf.append(text[index + 1])
-                has_word = True
-                at_word_start = False
+                    has_word = True
+                    at_word_start = False
                 index += 2
             else:
                 buf.append(char)
@@ -207,11 +233,17 @@ def lex_shell(text):
             index += 1
             continue
         if char in ";&|><":
-            flush_word()
             end = index + 1
             while end < len(text) and text[end] in ";&|><":
                 end += 1
-            tokens.append((text[index:end], "op"))
+            operator = text[index:end]
+            if char in "<>" and buf and all(char.isdigit() for char in buf):
+                tokens.append(("".join(buf) + operator, "op"))
+                buf = []
+                has_word = False
+            else:
+                flush_word()
+                tokens.append((operator, "op"))
             at_word_start = True
             index = end
             continue
@@ -290,7 +322,7 @@ def help_requested(args):
 
 def install_command(command):
     for tokens in shell_tokens(command):
-        tokens = words(tokens)
+        tokens = command_words(tokens)
         tokens = tokens[command_start(tokens):]
         if len(tokens) < 2:
             continue
@@ -330,10 +362,6 @@ def new_paths(tool_name, tool_input):
     return []
 
 
-def redirect_operator(token):
-    return bool(token) and all(char in "<>&|" for char in token) and any(char in "<>" for char in token)
-
-
 def command_token_start(tokens):
     index = 0
     while index < len(tokens):
@@ -367,7 +395,7 @@ def tee_paths(tokens):
 def redirect_paths(command):
     for tokens in shell_tokens(command):
         for index, (token, kind) in enumerate(tokens[:-1]):
-            if kind == "op" and token in FILE_REDIRECTS and tokens[index + 1][1] == "word":
+            if kind == "op" and output_redirect(token) and tokens[index + 1][1] == "word":
                 yield tokens[index + 1][0]
         start = command_token_start(tokens)
         if start < len(tokens) and tokens[start][1] == "word" and os.path.basename(tokens[start][0]) == "tee":
