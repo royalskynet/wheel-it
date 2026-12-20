@@ -132,10 +132,33 @@ def ran_wheel(tool_name, tool_input):
     return False
 
 
+def strip_shell_comment(line):
+    quote = None
+    escaped = False
+    for index, char in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if char == "\\" and quote != "'":
+            escaped = True
+            continue
+        if quote:
+            if char == quote:
+                quote = None
+            continue
+        if char in ("'", '"'):
+            quote = char
+            continue
+        if char == "#" and (index == 0 or line[index - 1].isspace() or line[index - 1] in ";&|<>()"):
+            return line[:index]
+    return line
+
+
 def lex_shell_line(line):
     """Tokenize one shell line closely enough for policy checks."""
-    lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|><")
+    lexer = shlex.shlex(strip_shell_comment(line), posix=True, punctuation_chars=";&|><")
     lexer.whitespace_split = True
+    lexer.commenters = ""
     try:
         return list(lexer)
     except ValueError:

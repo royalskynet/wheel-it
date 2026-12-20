@@ -244,6 +244,24 @@ def main():
         state = root / "state"
         project = root / "project"
         project.mkdir()
+        rc, out, err = run_gate(payload("exec", {"command": "echo foo#bar > hash.py"}), state, project)
+        check(out.get("decision") == "block", "hash text inside a shell word does not hide redirection")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        rc, out, err = run_gate(payload("exec", {"command": "echo hi # npm install lodash"}), state, project)
+        check(out == {}, "shell comments are not treated as executed commands")
+        rc, out, err = run_gate(payload("exec", {"command": "npm install lodash"}), state, project)
+        check(out.get("decision") == "block", "commands inside shell comments do not consume the reminder")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
         existing = project / "hello.py"
         existing.write_text("print('old')\n", encoding="utf-8")
         one_line = "printf '%s\n' 'print(1)' > hello.py"
