@@ -10,7 +10,6 @@ It never edits input and fails open on any error.
 import json
 import os
 import re
-import shlex
 import sys
 import time
 
@@ -20,7 +19,6 @@ TEST_PATH = re.compile(r"(?:^|/)(?:tests?/|test_[^/]*$|[^/]*[._]test\.[^/]*$)", 
 ADD_FILE = re.compile(r"^\*\*\* Add File: *(.+?) *$", re.M)
 CONTROL_OPERATORS = {";", "&", "&&", "|", "||", "|&"}
 FILE_REDIRECTS = (">", ">>", "&>", "&>>", ">|")
-REDIRECT_TARGET = re.compile(r"^(?:[0-9]+)?(>>?)(?!&)(.+)$")
 USER_SLASH_WHEEL = re.compile(r"^/(?:[A-Za-z0-9_.-]+:)?wheel(?:\s|$)", re.I)
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 PYTHON_EXE = re.compile(r"^python(?:\d(?:\.\d+)?)?$")
@@ -75,6 +73,10 @@ def strings(value):
             yield from strings(item)
 
 
+def words(tokens):
+    return [text for text, kind in tokens if kind == "word"]
+
+
 def command_start(tokens):
     index = 0
     while index < len(tokens):
@@ -87,10 +89,11 @@ def command_start(tokens):
 
 
 def script_args(tokens, script_name):
+    tokens = words(tokens)
     start = command_start(tokens)
     if start >= len(tokens):
         return None
-    if tokens[start].endswith(script_name):
+    if os.path.basename(tokens[start]) == script_name:
         return tokens[start + 1:]
     exe = os.path.basename(tokens[start])
     if not PYTHON_EXE.fullmatch(exe):
@@ -98,7 +101,7 @@ def script_args(tokens, script_name):
     index = start + 1
     while index < len(tokens) and tokens[index].startswith("-") and tokens[index] != "-m":
         index += 1
-    if index < len(tokens) and tokens[index].endswith(script_name):
+    if index < len(tokens) and os.path.basename(tokens[index]) == script_name:
         return tokens[index + 1:]
     return None
 
@@ -112,6 +115,7 @@ def registry_lookup(tokens):
 
 
 def registry_grep(tokens):
+    tokens = words(tokens)
     start = command_start(tokens)
     if start >= len(tokens) or os.path.basename(tokens[start]) not in ("grep", "rg"):
         return False
@@ -132,50 +136,106 @@ def ran_wheel(tool_name, tool_input):
     return False
 
 
-def strip_shell_comment(line):
+def lex_shell(text):
+    """Tokenize shell text, preserving the difference between words and operators."""
+    tokens = []
+    buf = []
     quote = None
-    escaped = False
-    for index, char in enumerate(line):
-        if escaped:
-            escaped = False
-            continue
-        if char == "\\" and quote != "'":
-            escaped = True
-            continue
-        if quote:
-            if char == quote:
+    has_word = False
+    at_word_start = True
+    index = 0
+
+    def flush_word():
+        nonlocal buf, has_word, at_word_start
+        if buf or has_word:
+            tokens.append(("".join(buf), "word"))
+        buf = []
+        has_word = False
+        at_word_start = True
+
+    while index < len(text):
+        char = text[index]
+        if quote == "'":
+            if char == "'":
                 quote = None
+            else:
+                buf.append(char)
+            index += 1
+            continue
+        if quote == '"':
+            if char == "\\" and index + 1 < len(text) and text[index + 1] in ('"', "\\", "$", "`", "\n"):
+                if text[index + 1] != "\n":
+                    buf.append(text[index + 1])
+                index += 2
+                continue
+            if char == '"':
+                quote = None
+            else:
+                buf.append(char)
+            index += 1
             continue
         if char in ("'", '"'):
             quote = char
+            has_word = True
+            at_word_start = False
+            index += 1
             continue
-        if char == "#" and (index == 0 or line[index - 1].isspace() or line[index - 1] in ";&|<>()"):
-            return line[:index]
-    return line
-
-
-def lex_shell_line(line):
-    """Tokenize one shell line closely enough for policy checks."""
-    lexer = shlex.shlex(strip_shell_comment(line), posix=True, punctuation_chars=";&|><")
-    lexer.whitespace_split = True
-    lexer.commenters = ""
-    try:
-        return list(lexer)
-    except ValueError:
-        return line.split()
+        if char == "\\":
+            if index + 1 < len(text):
+                if text[index + 1] != "\n":
+                    buf.append(text[index + 1])
+                has_word = True
+                at_word_start = False
+                index += 2
+            else:
+                buf.append(char)
+                has_word = True
+                at_word_start = False
+                index += 1
+            continue
+        if char == "#" and at_word_start:
+            while index < len(text) and text[index] != "\n":
+                index += 1
+            continue
+        if char in " \t\r":
+            flush_word()
+            index += 1
+            continue
+        if char == "\n":
+            flush_word()
+            tokens.append((";", "op"))
+            index += 1
+            continue
+        if char in ";&|><":
+            flush_word()
+            end = index + 1
+            while end < len(text) and text[end] in ";&|><":
+                end += 1
+            tokens.append((text[index:end], "op"))
+            at_word_start = True
+            index = end
+            continue
+        buf.append(char)
+        has_word = True
+        at_word_start = False
+        index += 1
+    flush_word()
+    return tokens
 
 
 def heredoc_starts(line):
-    tokens = lex_shell_line(line)
+    tokens = lex_shell(line)
     starts = []
-    for index, token in enumerate(tokens[:-1]):
-        if token != "<<":
+    for index, (token, kind) in enumerate(tokens[:-1]):
+        if kind != "op" or token != "<<":
             continue
-        delimiter = tokens[index + 1]
+        delimiter, delimiter_kind = tokens[index + 1]
+        if delimiter_kind != "word":
+            continue
         strip_tabs = delimiter.startswith("-")
         if strip_tabs:
             delimiter = delimiter[1:]
-        if re.fullmatch(r"[A-Za-z0-9_]+", delimiter):
+        if re.fullmatch(r"[A-Za-z0-9_.-]+", delimiter):
             starts.append((delimiter, strip_tabs))
     return starts
 
@@ -197,36 +257,30 @@ def executable_shell(command):
 
 
 def shell_tokens(command):
-    for line in executable_shell(command).splitlines():
-        tokens = []
-        for token in lex_shell_line(line):
-            if token in CONTROL_OPERATORS:
-                if tokens:
-                    yield tokens
-                    tokens = []
-            else:
-                tokens.append(token)
-        if tokens:
-            yield tokens
+    tokens = []
+    for token, kind in lex_shell(executable_shell(command)):
+        if kind == "op" and token in CONTROL_OPERATORS:
+            if tokens:
+                yield tokens
+                tokens = []
+        else:
+            tokens.append((token, kind))
+    if tokens:
+        yield tokens
 
 
 def args_after_options(args, valued=()):
     out = []
-    index = 0
-    while index < len(args):
-        arg = args[index]
+    skip = 0
+    for arg in args:
+        if skip:
+            skip -= 1
+            continue
         if arg in valued:
-            index += 2
-            continue
-        if re.fullmatch(r"[0-9]+", arg) and index + 1 < len(args) and redirect_operator(args[index + 1]):
-            index += 1
-            continue
-        if redirect_operator(arg):
-            index += 2
+            skip = 1
             continue
         if not arg.startswith("-"):
             out.append(arg)
-        index += 1
     return out
 
 
@@ -236,6 +290,7 @@ def help_requested(args):
 
 def install_command(command):
     for tokens in shell_tokens(command):
+        tokens = words(tokens)
         tokens = tokens[command_start(tokens):]
         if len(tokens) < 2:
             continue
@@ -247,7 +302,7 @@ def install_command(command):
             return True
         if exe in ("pip", "pip3") and sub == "install" and not help_requested(rest):
             return True
-        if exe in ("python", "python3") and len(tokens) >= 4 and tokens[1:3] == ["-m", "pip"] \
+        if PYTHON_EXE.fullmatch(exe) and len(tokens) >= 4 and tokens[1:3] == ["-m", "pip"] \
                 and tokens[3] == "install" and not help_requested(tokens[4:]):
             return True
         if exe == "brew" and sub == "install" and args_after_options(rest):
@@ -271,7 +326,7 @@ def new_paths(tool_name, tool_input):
         return [path for text in strings(tool_input) for path in ADD_FILE.findall(text)]
     if tool_name == "exec":
         command = str(tool_input.get("command") or "")
-        return list(redirect_paths(command))
+        return adjust_for_cd(list(redirect_paths(command)), command)
     return []
 
 
@@ -279,37 +334,71 @@ def redirect_operator(token):
     return bool(token) and all(char in "<>&|" for char in token) and any(char in "<>" for char in token)
 
 
-def tee_paths(args):
+def command_token_start(tokens):
     index = 0
-    while index < len(args):
-        arg = args[index]
-        if re.fullmatch(r"[0-9]+", arg) and index + 1 < len(args) and redirect_operator(args[index + 1]):
+    while index < len(tokens):
+        token, kind = tokens[index]
+        if kind == "word" and (ASSIGNMENT.match(token) or token in ("sudo", "env", "command")):
             index += 1
             continue
-        if redirect_operator(arg):
-            index += 2
+        break
+    return index
+
+
+def tee_paths(tokens):
+    index = 0
+    while index < len(tokens):
+        token, kind = tokens[index]
+        if kind == "op":
+            if redirect_operator(token):
+                index += 2
+            else:
+                index += 1
             continue
-        if not arg.startswith("-"):
-            yield arg
+        if re.fullmatch(r"[0-9]+", token) and index + 1 < len(tokens) \
+                and tokens[index + 1][1] == "op" and redirect_operator(tokens[index + 1][0]):
+            index += 1
+            continue
+        if not token.startswith("-"):
+            yield token
         index += 1
 
 
 def redirect_paths(command):
     for tokens in shell_tokens(command):
-        index = 0
-        while index < len(tokens):
-            token = tokens[index]
-            if token in FILE_REDIRECTS and index + 1 < len(tokens):
-                yield tokens[index + 1]
-                index += 2
-                continue
-            match = REDIRECT_TARGET.match(token)
-            if match:
-                yield match.group(2)
-            index += 1
-        start = command_start(tokens)
-        if start < len(tokens) and os.path.basename(tokens[start]) == "tee":
+        for index, (token, kind) in enumerate(tokens[:-1]):
+            if kind == "op" and token in FILE_REDIRECTS and tokens[index + 1][1] == "word":
+                yield tokens[index + 1][0]
+        start = command_token_start(tokens)
+        if start < len(tokens) and tokens[start][1] == "word" and os.path.basename(tokens[start][0]) == "tee":
             yield from tee_paths(tokens[start + 1:])
+
+
+def leading_cd(command):
+    tokens = []
+    for token, kind in lex_shell(executable_shell(command)):
+        if kind == "op" and token in CONTROL_OPERATORS:
+            separator = token
+            break
+        if kind == "op":
+            return None
+        tokens.append(token)
+    else:
+        return None
+    if separator == "&&" and len(tokens) == 2 and tokens[0] == "cd":
+        return tokens[1]
+    return None
+
+
+def adjust_for_cd(paths, command):
+    base = leading_cd(command)
+    if not base:
+        return paths
+    adjusted = []
+    for path in paths:
+        expanded = os.path.expandvars(os.path.expanduser(path))
+        adjusted.append(path if os.path.isabs(expanded) else os.path.join(base, path))
+    return adjusted
 
 
 def is_new_source(path, project_dir):

@@ -262,6 +262,51 @@ def main():
         state = root / "state"
         project = root / "project"
         project.mkdir()
+        cmd = "printf '%s %s\n' '>' 10"
+        rc, out, err = run_gate(payload("exec", {"command": cmd}), state, project)
+        check(out == {}, "a quoted redirection operator is treated as output text")
+        rc, out, err = run_gate(payload("exec", {"command": "npm install lodash"}), state, project)
+        check(out.get("decision") == "block", "quoted redirection text does not consume the reminder")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        subdir = project / "subdir"
+        subdir.mkdir(parents=True)
+        existing = subdir / "existing.py"
+        existing.write_text("print('ok')\n", encoding="utf-8")
+        cmd = "cd subdir && printf '\n' >> existing.py"
+        rc, out, err = run_gate(payload("exec", {"command": cmd}), state, project)
+        check(out == {}, "relative shell paths after a simple cd resolve in the destination directory")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        (project / "subdir").mkdir()
+        cmd = "cd subdir && printf 'print(1)\n' > new.py"
+        rc, out, err = run_gate(payload("exec", {"command": cmd}), state, project)
+        check(out.get("decision") == "block", "new relative shell paths after a simple cd are still gated")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
+        cmd = "python3 skills/wheel/scripts/wheel_registry.py \
+find date"
+        rc, out, err = run_gate(payload("exec", {"command": cmd}), state, project)
+        check(out == {}, "a line-continued registry lookup is observed")
+        rc, out, err = run_gate(payload("write", {"file_path": str(project / "continued.py")}), state, project)
+        check(out == {}, "line-continued registry lookup opens the gate")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        state = root / "state"
+        project = root / "project"
+        project.mkdir()
         existing = project / "hello.py"
         existing.write_text("print('old')\n", encoding="utf-8")
         one_line = "printf '%s\n' 'print(1)' > hello.py"
