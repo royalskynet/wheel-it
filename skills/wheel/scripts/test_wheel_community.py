@@ -347,6 +347,48 @@ def test_relax_queue_round_robin_and_omitted():
               "third group marked unsent in report/render: %r / %r" % (rep3.get("relax_omitted"), text[:160]))
         check(entry["sources"]["x"].get("relax_omitted") == [q3], "third group marked unsent in receipt: %r" % (entry["sources"],))
 
+def test_relax_omitted_reflects_actual_sent_and_reason():
+    q1 = "AI code review agent keeps finding new issues every round never converges"
+    q2 = "why is there an ENOENT in sqlite3 database while opening connection"
+    q3 = "validate env vars before running shell script with many extra words here"
+    def run_case(queries, mode):
+        calls = []
+        def fn(q, n, r):
+            calls.append(q)
+            if q in queries: return []
+            if mode == "error": raise RuntimeError("rate-limited")
+            orig = next((x for x in queries if q in wc.relax(x)), queries[0])
+            if mode == "result": return [wc.item(orig, "https://x/1")]
+            return []
+        rep = search_without_gh(queries, 5, None, sources=(("x", fn),))["x"]
+        return rep, calls
+    rep, calls = run_case([q1, q2, q3], "result")
+    check(rep.get("relax_omitted") == [q2, q3] and rep.get("relax_reason_code") == "result"
+          and rep.get("relax_sent") == 1 and "提早停止" in wc.render([q1, q2, q3], {"x": rep}),
+          "3 groups, first relaxed result: later groups omitted with early-stop reason/sent: %r %r" % (rep, calls))
+    with tempfile.TemporaryDirectory() as tmpd:
+        old = os.environ.get("WHEEL_LEDGER"); os.environ["WHEEL_LEDGER"] = os.path.join(tmpd, "l.jsonl")
+        try: e = wc.write_receipt([q1, q2, q3], {"x": rep})
+        finally:
+            if old is None: os.environ.pop("WHEEL_LEDGER", None)
+            else: os.environ["WHEEL_LEDGER"] = old
+        src = e["sources"]["x"]
+        check(src.get("relax_omitted") == [q2, q3] and src.get("relax_reason_code") == "result" and src.get("relax_sent") == 1,
+              "receipt records early-stop reason and actual sent count: %r" % (src,))
+    rep, calls = run_case([q1, q2], "result")
+    check(rep.get("relax_omitted") == [q2] and rep.get("relax_reason_code") == "result" and rep.get("relax_sent") == 1,
+          "2 groups, first result: second omitted with early-stop reason: %r" % (rep,))
+    rep, calls = run_case([q1, q2, q3], "empty")
+    check(rep.get("relax_omitted") == [q3] and rep.get("relax_reason_code") == "limit" and rep.get("relax_sent") == 2
+          and "達到次數上限" in wc.render([q1, q2, q3], {"x": rep}),
+          "3 groups empty: only third omitted with limit reason and sent=2: %r" % (rep,))
+    rep, calls = run_case([q1, q2, q3], "error")
+    check(rep.get("relax_omitted") == [q2, q3] and rep.get("relax_reason_code") == "error" and rep.get("relax_sent") == 1
+          and "出錯而停止" in wc.render([q1, q2, q3], {"x": rep}),
+          "first relaxed query errors: later groups omitted with error reason: %r %r" % (rep, calls))
+    rep, calls = run_case([q1], "empty")
+    check(not rep.get("relax_omitted") and rep.get("relax_sent") == 2, "1 group: nothing omitted, sent 2: %r" % (rep,))
+
 def main():
     for fn in (test_relax_shortens_long_english_and_skips_short_or_cjk, test_one_retries_shortened_phrasings_then_stops,
                test_too_long_outcome_and_merge_rules, test_src_so_asks_for_relevance,
@@ -357,7 +399,8 @@ def main():
                test_parallel_queries_overlap, test_results_print_before_receipt_write,
                test_gh_ready_caches_false, test_malformed_reddit_payload_falls_back_to_archive,
                test_receipt_records_dropped_unfiltered_all_urls, test_hn_relaxed_result_flag_and_warning,
-               test_relax_two_three_five_and_full_title_match, test_relax_queue_round_robin_and_omitted):
+               test_relax_two_three_five_and_full_title_match, test_relax_queue_round_robin_and_omitted,
+               test_relax_omitted_reflects_actual_sent_and_reason):
         try: fn()
         except Exception as e: FAILS.append("%s raised %r" % (fn.__name__, e))
     for f in FAILS: print("FAIL ", f)
