@@ -21,7 +21,7 @@ def search_without_gh(*args, **kwargs):
 def run_reddit(fake, query="q"):
     with patch("http_json", fake): return search_without_gh([query], 5, None, sources=(("reddit", wc.src_reddit),))
 def post():
-    return {"title":"A post","permalink":"/r/x/1","score":7,"num_comments":3,"subreddit":"x","created_utc":1767312000}
+    return {"title":"A post q jsonrepair quotes","permalink":"/r/x/1","score":7,"num_comments":3,"subreddit":"x","created_utc":1767312000}
 def test_outcomes_keep_failure_apart_from_silence():
     def hits(q, n, r): return [wc.item("t " + q, "https://x/" + q)]
     def empty(q, n, r): return []
@@ -121,16 +121,16 @@ def test_receipt_opens_the_registry_gate():
         check(p.returncode == 0 and "社群收據：" in p.stdout, "a receipt this script wrote is accepted by wheel_registry add")
 def test_parallel_queries_overlap():
     active, peak, lock = [0], [0], threading.Lock()
-    def fake_one(fn, q, limit, repo):
+    def fake_source(fn, queries, limit, repo, allow_relax=True, **kw):
         with lock:
             active[0] += 1
             peak[0] = max(peak[0], active[0])
         time.sleep(.03)
         with lock: active[0] -= 1
-        return "ok", []
+        return [("ok", [], q) for q in queries], 0, 0
     sources = tuple((str(i), lambda q, n, r: []) for i in range(6))
-    with patch("one", fake_one): search_without_gh(["a", "b"], 3, None, sources=sources)
-    check(peak[0] > 1, "blindspot-a parallel queries overlap (peak=%d)" % peak[0])
+    with patch("_source_search", fake_source): search_without_gh(["a", "b"], 3, None, sources=sources)
+    check(peak[0] > 1, "blindspot-a parallel sources overlap (peak=%d)" % peak[0])
 def test_results_print_before_receipt_write():
     report = {"x": {"outcome": "ok", "items": []}}
     def boom(*args): raise OSError("disk full")
@@ -157,13 +157,156 @@ def test_malformed_reddit_payload_falls_back_to_archive():
     r = run_reddit(fake)["reddit"]
     check(r["outcome"] == "ok" and r.get("via") == "pullpush" and any("pullpush" in u for u in calls),
           "blindspot-e malformed Reddit payload falls back to archive")
+LONG_Q = "AI code review agent keeps finding new issues every round never converges"
+def test_relax_shortens_long_english_and_skips_short_or_cjk():
+    r = c_relax = wc.relax(LONG_Q)
+    check(1 <= len(r) <= 2 and LONG_Q not in r, "relax gives at most two shorter phrasings, never the original")
+    check(len(r[0].split()) <= 5 and len(r[-1].split()) <= 3, "relax steps down to about 5 then about 3 words: %r" % r)
+    check(all("the" not in q.split() and "keeps" not in q.split() for q in r), "relax drops stopwords")
+    check("AI" in r[0].split(), "relax keeps an identifiable term (AI) ahead of filler")
+    check(wc.relax("sqlite lock") == [] and wc.relax("a b c") == [], "relax leaves queries of three words or fewer alone")
+    cjk = "為什麼我的程式每次重新啟動之後都會自動斷線而且沒有任何錯誤訊息"
+    check(wc.relax(cjk) == [], "relax does not guess how to cut an unspaced CJK sentence")
+    code = wc.relax("ENOENT cannot find module node_modules sqlite3 after npm install")
+    check(code and "ENOENT" in code[-1].split() and "sqlite3" in code[-1].split(), "relax keeps error codes and identifiers: %r" % code)
+def test_one_retries_shortened_phrasings_then_stops():
+    # 舊 one() 已移除；改測現行 _source_search/search 的同一批行為（縮短重查、遇錯保留、CJK/長句）
+    run = lambda q, fn: search_without_gh([q], sources=(("x", fn),))["x"]
+    seen = []
+    def hit3(q, n, r):
+        seen.append(q)
+        return [wc.item("AI code review loop", "https://x/1")] if len(q.split()) <= 3 else []
+    rep = run(LONG_Q, hit3)
+    check(rep["outcome"] == "ok" and rep["items"] and rep.get("used") not in (LONG_Q, "", None)
+          and len(rep["used"].split()) <= 3, "search retries shortened phrasings and reports the one used: %r" % rep.get("used"))
+    check(seen == [LONG_Q, wc.relax(LONG_Q)[0], wc.relax(LONG_Q)[-1]], "search tries original then relaxed phrasings in order")
+    seen2 = []
+    def first_relaxed(q, n, r):
+        seen2.append(q)
+        return [wc.item("AI code review loop", "https://x/1")] if q == wc.relax(LONG_Q)[0] else []
+    rep2 = run(LONG_Q, first_relaxed)
+    check(rep2["outcome"] == "ok" and len(seen2) == 2 and rep2.get("used") == wc.relax(LONG_Q)[0], "search stops at the first phrasing that answers")
+    calls = []
+    def boom3(q, n, r):
+        calls.append(q)
+        if q == LONG_Q: return []
+        raise urllib.error.HTTPError("u", 429, "slow down", None, None)
+    check(run(LONG_Q, boom3)["outcome"] == "rate-limited", "a retry that throws reports that outcome, never no-results")
+    def flaky(q, n, r):
+        if len(q.split()) > 6: return []
+        raise RuntimeError("rate-limited")
+    check(run(LONG_Q, flaky)["outcome"] == "rate-limited", "a retry raising RuntimeError keeps its name")
+    check(run("sqlite lock", lambda q, n, r: [])["outcome"] == "no-results", "short query with nothing is no-results")
+    cjk = "為什麼我的程式每次重新啟動之後都會自動斷線而且沒有任何錯誤訊息"
+    ccalls = []
+    check(run(cjk, lambda q, n, r: ccalls.append(q) or [])["outcome"] == "too-long" and ccalls == [cjk],
+          "unrelaxable CJK sentence is sent once and ends as too-long, never no-results")
+    rcalls = []
+    check(run(LONG_Q, lambda q, n, r: rcalls.append(q) or [])["outcome"] == "too-long" and len(rcalls) == 3,
+          "long English query that stays empty after both shortened phrasings is too-long")
+def test_too_long_outcome_and_merge_rules():
+    check(wc.is_too_long(LONG_Q) and not wc.is_too_long("sqlite lock"), "is_too_long: more than six words")
+    cjk = "為什麼我的程式每次重新啟動之後都會自動斷線而且沒有任何錯誤訊息"
+    check(wc.is_too_long(cjk) and not wc.is_too_long("為什麼斷線"), "is_too_long: CJK longer than twelve non-space characters")
+    empty = lambda q, n, r: []
+    run = lambda q, fn: search_without_gh([q], sources=(("x", fn),))["x"]
+    r = run(cjk, empty); check(r["outcome"] == "too-long" and "改用 3–6 個關鍵詞重跑" in wc.render([cjk], {"x": r}), "too-long prints the rerun hint")
+    check(run("sqlite lock", empty)["outcome"] != "too-long", "short query with no answer is not too-long")
+    check("too-long" not in wc.ANSWERED, "too-long is not counted as an answered source")
+    hit = lambda q, n, r: [wc.item("AI code review loop", "https://x/1")] if len(q.split()) <= 3 else []
+    r = run(LONG_Q, hit)
+    check(r["outcome"] == "ok" and r.get("used") in wc.relax(LONG_Q) and ("縮短為「%s」" % r["used"]) in wc.render([LONG_Q], {"x": r}),
+          "render shows which shortened phrasing answered")
+    check(wc.merge([("too-long", []), ("no-results", [])])[0] == "no-results", "merge: a real no-results beats too-long")
+    check(wc.merge([("too-long", []), ("too-long", [])])[0] == "too-long", "merge: all too-long stays too-long")
+    check(wc.merge([("too-long", []), ("ok", [wc.item("t", "https://x/1")])])[0] == "ok", "merge: any hit is ok")
+    check(wc.merge([("too-long", []), ("rate-limited", [])])[0] == "too-long", "merge: too-long beats a silent failure (first outcome)")
+    with tempfile.TemporaryDirectory() as tmp:
+        led = os.path.join(tmp, "l.jsonl"); old = os.environ.get("WHEEL_LEDGER"); os.environ["WHEEL_LEDGER"] = led
+        try: entry = wc.write_receipt([LONG_Q], {"x": {"outcome": "ok", "items": [], "used": wc.relax(LONG_Q)[0]}, "y": {"outcome": "ok", "items": []}})
+        finally:
+            if old is None: os.environ.pop("WHEEL_LEDGER", None)
+            else: os.environ["WHEEL_LEDGER"] = old
+        check(entry["sources"]["x"].get("used") == wc.relax(LONG_Q)[0] and entry["relaxed"] == [wc.relax(LONG_Q)[0]] and "used" not in entry["sources"]["y"],
+              "receipt records the shortened phrasing actually used")
+        check("縮「%s」" % wc.relax(LONG_Q)[0] in wc.receipt_line(entry["sources"]), "receipt line shows the shortened phrasing")
+def test_src_so_asks_for_relevance():
+    urls = []
+    old_http = wc.http_json
+    wc.http_json = lambda url: urls.append(url) or {"items": []}
+    try: wc.src_so("sqlite lock", 5, None)
+    finally: wc.http_json = old_http
+    check(len(urls) == 1 and "sort=relevance" in urls[0] and "sort=votes" not in urls[0], "src_so sorts by relevance, not votes: %r" % urls)
+def test_receipt_records_dropped_unfiltered_all_urls():
+    with tempfile.TemporaryDirectory() as tmp:
+        led = os.path.join(tmp, "l.jsonl"); old = os.environ.get("WHEEL_LEDGER"); os.environ["WHEEL_LEDGER"] = led
+        try:
+            items = [wc.item("item %d" % i, "https://x/%d" % i) for i in range(4)]
+            report = {"a": {"outcome": "ok", "items": items}, "b": {"outcome": "no-results", "items": [], "dropped": 3, "unfiltered": True}}
+            e = wc.write_receipt(["q"], report)
+        finally:
+            if old is None: os.environ.pop("WHEEL_LEDGER", None)
+            else: os.environ["WHEEL_LEDGER"] = old
+        check(len(e["urls"]) == 4 and sorted(e["urls"]) == ["https://x/%d" % i for i in range(4)], "receipt urls keeps all 4 result urls (deduped)")
+        check(e["sources"]["b"].get("dropped") == 3 and e["sources"]["b"].get("unfiltered") is True, "receipt sources records dropped and unfiltered")
+def test_hn_relaxed_result_flag_and_warning():
+    # 1) src_hn 原句有結果：不標 relaxed；原句空才用 allOptional：標 relaxed
+    calls = []
+    def normal_http(url):
+        calls.append(url)
+        return {"hits": [{"title": "normal AI review result", "objectID": "1"}]}
+    old = wc.http_json
+    wc.http_json = normal_http
+    try: normal = wc.src_hn("AI review", 5, None)
+    finally: wc.http_json = old
+    check(len(calls) == 1 and not getattr(normal, "relaxed", False) and len(normal) == 1,
+          "HN original query result is not marked relaxed")
+    calls = []
+    def fallback_http(url):
+        calls.append(url)
+        if len(calls) == 1: return {"hits": []}
+        return {"hits": [{"title": "relaxed AI review result", "objectID": "2"}]}
+    wc.http_json = fallback_http
+    try: fallback = wc.src_hn("AI review", 5, None)
+    finally: wc.http_json = old
+    check(len(calls) == 2 and "allOptional" in calls[1] and getattr(fallback, "relaxed", False) and len(fallback) == 1,
+          "HN allOptional fallback result is marked relaxed: calls=%r" % (calls,))
+    # 2) search 結果：HN 放寬才標 relaxed，輸出與收據都有；原句結果不標
+    def run_hn(fake):
+        with patch("http_json", fake):
+            return search_without_gh(["AI review"], 5, None, sources=(("hn", wc.src_hn),))["hn"]
+    r_norm = run_hn(normal_http)
+    check(r_norm["outcome"] == "ok" and not r_norm.get("relaxed") and "放寬查詢，未必對題，先讀內容再引用" not in wc.render(["AI review"], {"hn": r_norm}),
+          "normal HN result has no relaxed flag or warning")
+    calls.clear()
+    r_rel = run_hn(fallback_http)
+    check(r_rel["outcome"] == "ok" and r_rel.get("relaxed") is True and "放寬查詢，未必對題，先讀內容再引用" in wc.render(["AI review"], {"hn": r_rel}),
+          "relaxed HN result has relaxed flag and renders the warning")
+    with tempfile.TemporaryDirectory() as tmp:
+        led = os.path.join(tmp, "l.jsonl"); old_led = os.environ.get("WHEEL_LEDGER"); os.environ["WHEEL_LEDGER"] = led
+        try:
+            e_rel = wc.write_receipt(["AI review"], {"hn": r_rel})
+            e_norm = wc.write_receipt(["AI review"], {"hn": r_norm})
+        finally:
+            if old_led is None: os.environ.pop("WHEEL_LEDGER", None)
+            else: os.environ["WHEEL_LEDGER"] = old_led
+        check(e_rel["sources"]["hn"].get("relaxed") is True and "relaxed" not in e_norm["sources"]["hn"],
+              "receipt sources records relaxed:true only when relaxed result was used: rel=%r norm=%r" % (e_rel["sources"], e_norm["sources"]))
+    # 3) 其他來源走縮短重查（used != 原句）也算放寬結果
+    rep = search_without_gh([LONG_Q], limit=5, repo=None, sources=(("x", lambda q, n, r: [wc.item("AI code review loop", "https://x/1")] if len(q.split()) <= 3 else []),))["x"]
+    check(rep["outcome"] == "ok" and rep.get("relaxed") is True and "放寬查詢，未必對題，先讀內容再引用" in wc.render([LONG_Q], {"x": rep}),
+          "shortened-query result also marked relaxed and warned")
+
 def main():
-    for fn in (test_outcomes_keep_failure_apart_from_silence, test_merge_dedupes_and_survives_a_partial_failure,
+    for fn in (test_relax_shortens_long_english_and_skips_short_or_cjk, test_one_retries_shortened_phrasings_then_stops,
+               test_too_long_outcome_and_merge_rules, test_src_so_asks_for_relevance,
+               test_outcomes_keep_failure_apart_from_silence, test_merge_dedupes_and_survives_a_partial_failure,
                test_scrub_strips_what_identifies_the_machine, test_parsers_read_each_api_shape,
                test_reddit_falls_back_to_pullpush_and_marks_it, test_reddit_archive_failure_keeps_the_official_outcome,
                test_reddit_success_does_not_touch_the_archive, test_receipt_opens_the_registry_gate,
                test_parallel_queries_overlap, test_results_print_before_receipt_write,
-               test_gh_ready_caches_false, test_malformed_reddit_payload_falls_back_to_archive):
+               test_gh_ready_caches_false, test_malformed_reddit_payload_falls_back_to_archive,
+               test_receipt_records_dropped_unfiltered_all_urls, test_hn_relaxed_result_flag_and_warning):
         try: fn()
         except Exception as e: FAILS.append("%s raised %r" % (fn.__name__, e))
     for f in FAILS: print("FAIL ", f)
