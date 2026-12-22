@@ -297,6 +297,22 @@ def test_hn_relaxed_result_flag_and_warning():
     check(rep["outcome"] == "ok" and rep.get("relaxed") is True and "放寬查詢，未必對題，先讀內容再引用" in wc.render([LONG_Q], {"x": rep}),
           "shortened-query result also marked relaxed and warned")
 
+def test_relax_two_three_five_and_full_title_match():
+    dis = "why is there an ENOENT in sqlite3"
+    cands = wc.relax(dis)
+    check(any(c == "ENOENT sqlite3" for c in cands), "relax still tries two content words after stopword removal: %r" % cands)
+    three = wc.relax("why is there an ENOENT in sqlite3 database")
+    check(any(len(c.split()) == 3 for c in three), "relax tries three content words: %r" % three)
+    five = wc.relax("why is there an ENOENT in sqlite3 now while opening db")
+    check(any(len(c.split()) == 5 for c in five), "relax tries five content words: %r" % five)
+    long_title = ("word " * 24) + "sqlite database is locked"
+    it = wc.item(long_title, "https://x/long")
+    kept, dropped = wc.relevance_filter([it], "sqlite database")
+    check(len(kept) == 1 and dropped == 0, "relevance_filter matches keywords after 110 chars")
+    check(len(it["title"]) > 110, "item keeps full title for matching")
+    rendered = wc.render(["sqlite database"], {"x": {"outcome": "ok", "items": [it]}})
+    check(long_title[:110] in rendered and long_title not in rendered, "render truncates title to 110 chars for display")
+
 def main():
     for fn in (test_relax_shortens_long_english_and_skips_short_or_cjk, test_one_retries_shortened_phrasings_then_stops,
                test_too_long_outcome_and_merge_rules, test_src_so_asks_for_relevance,
@@ -306,7 +322,8 @@ def main():
                test_reddit_success_does_not_touch_the_archive, test_receipt_opens_the_registry_gate,
                test_parallel_queries_overlap, test_results_print_before_receipt_write,
                test_gh_ready_caches_false, test_malformed_reddit_payload_falls_back_to_archive,
-               test_receipt_records_dropped_unfiltered_all_urls, test_hn_relaxed_result_flag_and_warning):
+               test_receipt_records_dropped_unfiltered_all_urls, test_hn_relaxed_result_flag_and_warning,
+               test_relax_two_three_five_and_full_title_match):
         try: fn()
         except Exception as e: FAILS.append("%s raised %r" % (fn.__name__, e))
     for f in FAILS: print("FAIL ", f)

@@ -47,7 +47,7 @@ def outcome_of(exc):
            else "unreachable" if isinstance(exc,(urllib.error.URLError,TimeoutError,OSError)) else "error"
 
 def item(title, url, votes=None, comments=None, date="", state=""):
-    return {"title": " ".join((title or "").split())[:110], "url": url or "", "votes": votes,
+    return {"title": " ".join((title or "").split()), "url": url or "", "votes": votes,
             "comments": comments, "date": (date or "")[:10], "state": state or ""}
 
 _GH = None
@@ -146,8 +146,6 @@ def relax(query):
     if len(words) == 1: return []                       # 沒空格的句子（含中文長句）：不猜斷詞
     kept = [i for i, w in enumerate(words) if w.lower().strip(".,;:!?()[]{}'\"") not in STOPWORDS]
     if not kept: kept = list(range(len(words)))
-    pool = set(kept)
-    if len(pool) <= 3: return []                        # 去掉停用詞後本來就只有這麼多內容詞：沒有可縮短的
     def rank(i, minlen=3):
         w = words[i]
         a, b = re.sub(r"^[^\w]+|[^\w]+$", "", w), re.sub(r"[^A-Za-z0-9]", "", w)
@@ -158,7 +156,6 @@ def relax(query):
         chosen = sorted(order[:n]); return " ".join(words[i] for i in chosen)
     out, seen = [], {q}
     for n in (5, 3):
-        if n >= len(kept): continue
         cand = pick(n)
         if cand and cand not in seen: out.append(cand); seen.add(cand)
     return out[:2]
@@ -312,7 +309,7 @@ def render(queries, report):
         for it in r["items"]:
             meta = [m for m in (it["state"], "▲%s" % it["votes"] if it["votes"] is not None else "",
                                 "💬%s" % it["comments"] if it["comments"] is not None else "", it["date"]) if m]
-            out.append("- %s（%s）%s" % (it["title"], " ".join(meta), it["url"]))
+            out.append("- %s（%s）%s" % (it["title"][:110], " ".join(meta), it["url"]))
     return "\n".join(out)
 
 def main(argv):

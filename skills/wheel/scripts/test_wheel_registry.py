@@ -43,8 +43,16 @@ def run(*args, **kw):
     if kw.get("home") is not None: env["HOME"] = env["USERPROFILE"] = kw["home"]
     if kw.get("github") is not None: env["WHEEL_GITHUB_API"] = kw["github"]
     env["WHEEL_LEDGER"] = kw.get("ledger") or fresh_ledger()
-    return subprocess.run([sys.executable, CLI] + [str(a) for a in args], capture_output=True, text=True,
-                          encoding="utf-8", env=env, cwd=tempfile.gettempdir())
+    if kw.get("resolve_public"):
+        code = ("import sys, socket\n"
+                "sys.path.insert(0, %r)\n"
+                "import wheel_registry as wr\n"
+                "wr._resolve_host = lambda host, port: [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', port))]\n"
+                "sys.exit(wr.main(['wheel_registry.py'] + sys.argv[1:]))\n") % os.path.dirname(CLI)
+        cmd = [sys.executable, "-c", code] + [str(a) for a in args]
+    else:
+        cmd = [sys.executable, CLI] + [str(a) for a in args]
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", env=env, cwd=tempfile.gettempdir())
 def rc(*args, **kw): return run(*args, **kw).returncode
 def out(*args, **kw): return run(*args, **kw).stdout
 def receipt(minutes_ago=0, **outcomes):
@@ -340,7 +348,7 @@ def test_official_http_checks_against_local_server(fails, tmp, path, fj, led):
         a = list(a)
         if a and a[0] == "add" and "--evidence" not in a:
             a = ["add", "--evidence", "none:測試"] + a[1:]
-        return run(*a, registry=sp, ledger=sl, raw=True)
+        return run(*a, registry=sp, ledger=sl, raw=True, resolve_public=True)
     write_rows(sl, [receipt()])
     rp  = run("add", "--quick", "採用", "q", "p", 30, "--evidence", "none:測試", registry=sp, ledger=sl, raw=True)
     eq((rp.returncode, len(rows_of(sp))), (0, 1), "setup: one --quick add opens the local ledger with one receipt", fails)
@@ -564,6 +572,133 @@ def test_local_paths_not_repos(fails, tmp, path, fj, led):
            "404 message tells to rewrite local path with ./", fails)
     finally:
         srv.shutdown(); srv.server_close()
+
+def test_ssrf_official_blocks_internal_urls(fails, tmp, path, fj, led):
+    import http.server, threading
+    hits = []
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            self.send_response(200); self.end_headers(); self.wfile.write(b"x")
+        def log_message(self, *a): pass
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = "http://127.0.0.1:%d/internal" % srv.server_address[1]
+    write_rows(led, [receipt()])
+    try:
+        p = run("add", "--official", url, "設定", "q", "c", 30, registry=path, ledger=led)
+    finally:
+        srv.shutdown(); srv.server_close()
+    eq(p.returncode, 2, "official loopback URL must be refused", fails)
+    ok("安全檢查" in p.stderr and "禁止範圍" in p.stderr, "refusal explains blocked address: %r" % p.stderr[:160], fails)
+    eq((hits, rows_of(path)), ([], []), "blocked official URL made no request and wrote no row", fails)
+
+def test_concurrent_add_same_receipt_one_wins(fails, tmp, path, fj, led):
+    reg = registry(tmp, "reg.concurrent.tsv"); led2 = registry(tmp, "led.concurrent.jsonl")
+    write_rows(led2, [receipt()])
+    code = ("import sys, time\n"
+            "sys.path.insert(0, %r)\n"
+            "import wheel_registry as wr\n"
+            "if sys.argv[1] == 'slow':\n"
+            "    def fake(v):\n"
+            "        time.sleep(1.2)\n"
+            "        return ('unverified', v)\n"
+            "    wr.check_official = fake\n"
+            "sys.exit(wr.main(['wheel_registry.py'] + sys.argv[2:]))\n") % os.path.dirname(CLI)
+    env = dict(os.environ, WHEEL_REGISTRY=reg, WHEEL_LEDGER=led2,
+               WHEEL_FORCE=os.path.join(tmp, "force.json"))
+    slow = subprocess.Popen([sys.executable, "-c", code, "slow", "add", "--official", "https://example.test/a",
+                             "--evidence", "none:測試", "設定", "q", "c", "30"], env=env, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True)
+    import time as _time
+    _time.sleep(0.25)
+    fast = subprocess.Popen([sys.executable, "-c", code, "fast", "add", "--official", "none:x",
+                             "--evidence", "none:測試", "設定", "q", "c", "30"], env=env, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True)
+    slow.wait(timeout=10); fast.wait(timeout=10)
+    codes = sorted([slow.returncode, fast.returncode])
+    eq(codes, [0, 2], "concurrent adds sharing one receipt: exactly one succeeds", fails)
+    eq(len(rows_of(reg)), 1, "concurrent adds with one receipt write exactly one row", fails)
+    recs = [json.loads(l) for l in open(led2, encoding="utf-8") if '"kind": "add"' in l]
+    eq(len(recs), 1, "concurrent adds record receipt use only once", fails)
+
+def test_evidence_from_earlier_fresh_receipt(fails, tmp, path, fj, led):
+    now = datetime.datetime.now(datetime.timezone.utc)
+    first = json.dumps({"kind": "search", "ts": (now - datetime.timedelta(minutes=5)).isoformat(timespec="seconds"),
+                        "queries": ["q1"], "sources": {"gh_issues": {"outcome": "ok", "n": 1}, "hn": {"outcome": "ok", "n": 1}},
+                        "urls": ["https://old/1"]})
+    second = json.dumps({"kind": "search", "ts": (now - datetime.timedelta(minutes=1)).isoformat(timespec="seconds"),
+                         "queries": ["q2"], "sources": {"gh_issues": {"outcome": "ok", "n": 1}, "hn": {"outcome": "ok", "n": 1}},
+                         "urls": []})
+    write_rows(led, [first, second])
+    p = run("add", "--official", "none:x", "--evidence", "https://old/1", "設定", "q", "c", 30, registry=path, ledger=led, raw=True)
+    eq(p.returncode, 0, "evidence URL found in an earlier fresh unused receipt is accepted: %r" % p.stderr[:160], fails)
+    p2 = run("add", "--official", "none:x", "--evidence", "https://never/1", "設定", "q", "c", 30, registry=path, ledger=led, raw=True)
+    eq(p2.returncode, 2, "URL absent from every receipt is still refused", fails)
+
+def test_ssrf_address_rules_redirect_with_injected_io(fails, tmp, path, fj, led):
+    import socket as _sock
+    old_resolve, old_open = wr._resolve_host, wr._open_url
+    opened = []
+    class Resp:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self, n): return b"x"
+    def fake_open(req, timeout):
+        opened.append(req.full_url)
+        return Resp()
+    try:
+        wr._open_url = fake_open
+        for addr in ("127.0.0.1", "10.0.0.1", "169.254.169.254", "192.168.1.1", "240.0.0.1", "224.0.0.1",
+                     "0.0.0.0", "::1", "fe80::1", "fc00::1", "::ffff:127.0.0.1"):
+            wr._resolve_host = lambda host, port, a=addr: [(_sock.AF_INET6 if ":" in a else _sock.AF_INET, _sock.SOCK_STREAM, 6, '', (a, port))]
+            status, msg = wr.check_official("https://docs.example/page")
+            ok(status is None and "安全檢查" in msg, "official URL blocks %s: %r" % (addr, msg), fails)
+        eq(opened, [], "blocked addresses never opened", fails)
+        wr._resolve_host = lambda host, port: [(_sock.AF_INET, _sock.SOCK_STREAM, 6, '', ("93.184.216.34", port))]
+        eq(wr.check_official("https://docs.example/page"), ("verified", "https://docs.example/page"),
+           "public address with fake open verifies", fails)
+        # redirect destination checked before following
+        handler = wr._SafeRedirect()
+        wr._resolve_host = lambda host, port: [(_sock.AF_INET, _sock.SOCK_STREAM, 6, '', ("127.0.0.1", port))]
+        try:
+            handler.redirect_request(None, None, 302, "Found", {}, "http://127.0.0.1/secret")
+            raised = False
+        except wr.OfficialUnsafe as e:
+            raised = "轉址目的地不安全" in str(e) and "禁止範圍" in str(e)
+        ok(raised, "redirect to blocked address is refused", fails)
+        wr._resolve_host = lambda host, port: [(_sock.AF_INET, _sock.SOCK_STREAM, 6, '', ("93.184.216.34", port))]
+        def unsafe_open(req, timeout): raise wr.OfficialUnsafe("轉址目的地不安全：位址 127.0.0.1 在禁止範圍")
+        wr._open_url = unsafe_open
+        status, msg = wr.check_official("https://docs.example/page")
+        ok(status is None and "安全檢查" in msg, "OfficialUnsafe fails add without marking verified", fails)
+        ok(wr.OFFICIAL_MAX_REDIRECTS == 5 and wr._SafeRedirect.max_redirections == 5, "redirect count capped", fails)
+    finally:
+        wr._resolve_host, wr._open_url = old_resolve, old_open
+
+def test_none_evidence_only_uses_latest_receipt(fails, tmp, path, fj, led):
+    now = datetime.datetime.now(datetime.timezone.utc)
+    older = json.dumps({"kind": "search", "ts": (now - datetime.timedelta(minutes=5)).isoformat(timespec="seconds"),
+                        "queries": ["older"], "sources": {"gh_issues": {"outcome": "ok", "n": 1}, "hn": {"outcome": "ok", "n": 1}},
+                        "urls": ["https://old/1"]})
+    newer = json.dumps({"kind": "search", "ts": (now - datetime.timedelta(minutes=1)).isoformat(timespec="seconds"),
+                        "queries": ["newer"], "sources": {"gh_issues": {"outcome": "ok", "n": 1}, "hn": {"outcome": "ok", "n": 1}},
+                        "urls": []})
+    write_rows(led, [older, newer])
+    p1 = run("add", "--official", "none:x", "--evidence", "none:測試", "設定", "q1", "c", 30, registry=path, ledger=led, raw=True)
+    eq(p1.returncode, 0, "none evidence consumes the latest receipt: %r" % p1.stderr[:160], fails)
+    p2 = run("add", "--official", "none:x", "--evidence", "none:測試", "設定", "q2", "c", 30, registry=path, ledger=led, raw=True)
+    eq((p2.returncode, len(rows_of(path))), (2, 1), "second none-evidence add must not fall back to older receipt", fails)
+    p3 = run("add", "--official", "none:x", "--evidence", "https://old/1", "設定", "q3", "c", 30, registry=path, ledger=led, raw=True)
+    eq((p3.returncode, len(rows_of(path))), (0, 2), "evidence URL from earlier unused receipt is still accepted", fails)
+
+def test_help_documents_evidence_and_no_stale_exemption(fails, tmp, path, fj, led):
+    p = run("--help", raw=True)
+    text = p.stdout + p.stderr
+    ok(p.returncode == 0 and "--evidence" in text, "help documents --evidence: %r" % text[:200], fails)
+    ok("首選欄無「警示」" not in text and "只含 不做／換題／設定／採用" not in text,
+       "help has no stale exemption wording", fails)
+    ok("--quick" in text and "仍要" in text, "help states --quick still needs receipt/evidence", fails)
 
 def main():
     fails = []

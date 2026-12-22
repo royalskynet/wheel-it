@@ -2,8 +2,8 @@
 """wheel registry — 輪子卡登記簿 CLI。標準庫單檔，五個 TAB 欄位：
 date、verdict、problem、choice、review_by；寫入時守語法，check 只回報不改寫。
 """
-import collections, contextlib, datetime, io, json, os, pathlib, re, sys
-import urllib.error, urllib.request
+import collections, contextlib, datetime, fcntl, io, ipaddress, json, os, pathlib, re, socket, sys
+import urllib.error, urllib.parse, urllib.request
 
 VERDICTS, VERDICT_SEP, COLUMNS = ("不做", "換題", "設定", "採用", "改用", "借鏡", "自造"), "｜", 5
 VD, DAY_CHOICES, DATE_RE = " / ".join(VERDICTS), ("30", "90", "180"), re.compile(r"\A\d{4}-\d{2}-\d{2}\Z")
@@ -17,18 +17,18 @@ PAUSE_TEXT = """wheel pause：{fp} 在 wheel 發動後連續失敗兩次，先�
   3. 強制：/wheel f，之後只准用現成輪子膠水收尾，禁止自造"""
 FORCE_TEXT = """wheel force mode ON（{source}：{reason}）：裁決只能是 不做／換題／設定／採用／改用／借鏡，\
 禁止自造；只用社群現成輪子或做法膠水收尾。只管下一筆裁決，登記後自動解除；提早解除：/wheel off"""
-RECEIPT_ERROR = """沒有 %d 分鐘內、還沒被別張卡用掉的社群收據。先跑 wheel_community.py \"<錯誤原文或問題>\" \
-\"<通用說法>\" \"<英文說法>\" 再登記；Quick 深度（易回退小腳本、版本號，且不是除錯題）改用 add %s"""
+RECEIPT_ERROR = """沒有 %d 分鐘內、還沒被別張卡用掉的社群收據（沒有證據網址時只認最新一張 search 收據，已用或過期即拒；有證據網址時可找 120 分鐘內未用且含全部網址的收據）。先跑 wheel_community.py \"<錯誤原文或問題>\" \"<通用說法>\" \"<英文說法>\" 再登記；只有純 不做／換題 才免收據"""
 USAGE = """wheel_registry -- 輪子卡登記簿（skills/wheel/SKILL.md 第 0 步與收尾登記）
   find <kw> [kw...]                    找舊卡（不分大小寫、字面比對），最多印最後 5 筆
                                       每筆前綴 [有效] 或 [過期]；沒有命中印「無舊卡」
-  add [--quick] --official <URL|none:理由> <verdict> <problem> <choice> <30|90|180>
+  add [--quick] --official <URL|none:理由> --evidence <URL|none:理由>... <verdict> <problem> <choice> <30|90|180>
                                       登記一筆，review_by = 今天 + 天數
-                                      要有 120 分鐘內的社群收據（先跑 wheel_community.py），一張收據只放行一張卡；
-                                      豁免：Quick 深度加 --quick；純 不做／換題；只含 不做／換題／設定／採用
-                                      且首選欄無「警示」
-                                      --official（必填，與 --quick 順序不拘）：官方軸證據。URL（只收 http/https，
-                                      當場 GET，逾時 8 秒；404／410／連不上回 exit 2；401／403／429 記為 unverified）
+                                      除純 不做／換題 外都要 120 分鐘內、未用過的社群收據（先跑 wheel_community.py），一張收據只放行一張卡；
+                                      --quick 仍要收據與 --evidence，只免 --official
+                                      --evidence（可重複；需要收據的裁決必填）：URL 必須出現在所選收據 urls，或 none:<理由>（不可空白）；
+                                      沒有證據網址時只認最新一張 search 收據（已用或過期即拒）；有證據 URL 時可找 120 分鐘內未用且 urls 含全部證據 URL 的收據
+                                      --official（與 --quick 順序不拘）：官方軸證據。URL（只收 http/https，連線前安全檢查並擋內網/保留位址及轉址，
+                                      當場 GET，逾時 8 秒；404／410／連不上／不安全回 exit 2；401／403／429 記為 unverified）
                                       或 none:<理由>（沒有官方文件；理由不可空白）。除 --quick 與純 不做／換題 外都要帶
   audit                               統計登記時的查證狀況（searched／degraded／quick／no-search）與官方軸
                                       （verified／unverified／none／無此欄的舊紀錄）
@@ -66,13 +66,23 @@ def read_ledger():
     text = catch(lambda: pathlib.Path(ledger_path()).read_text(encoding="utf-8", errors="replace"), "", OSError)
     return [e for e in map(json_obj, io.StringIO(text, newline=None)) if e is not None]
 
-def fresh_receipt():
-    ledger, entry = (lambda l: (l, next((e for e in reversed(l) if e.get("kind") == "search"), None)))(read_ledger())
-    if entry is None or entry.get("ts") in {e.get("receipt") for e in ledger if e.get("kind") == "add"}: return None
-    if (ts := catch(lambda: datetime.datetime.fromisoformat(str(entry.get("ts"))), None, ValueError)) is None: return None
-    if ts.tzinfo is None: ts = ts.replace(tzinfo=datetime.timezone.utc)
-    age = (datetime.datetime.now(datetime.timezone.utc) - ts).total_seconds() / 60
-    return entry if 0 <= age <= RECEIPT_MAX_AGE_MIN else None
+def fresh_receipt(urls=()):
+    ledger = read_ledger()
+    used = {e.get("receipt") for e in ledger if e.get("kind") == "add"}
+    searches = [e for e in ledger if e.get("kind") == "search"]
+    entries = list(reversed(searches)) if urls else searches[-1:]
+    for entry in entries:
+        if entry.get("ts") in used: continue
+        ts = catch(lambda: datetime.datetime.fromisoformat(str(entry.get("ts"))), None, ValueError)
+        if ts is None: continue
+        if ts.tzinfo is None: ts = ts.replace(tzinfo=datetime.timezone.utc)
+        age = (datetime.datetime.now(datetime.timezone.utc) - ts).total_seconds() / 60
+        if not (0 <= age <= RECEIPT_MAX_AGE_MIN): continue
+        if urls:
+            have = entry.get("urls") if isinstance(entry.get("urls"), list) else []
+            if not all(u in have for u in urls): continue
+        return entry
+    return None
 
 def receipt_summary(entry):
     sources = entry.get("sources") if isinstance(entry.get("sources"), dict) else {}
@@ -116,6 +126,56 @@ def cmd_find(keywords):
     return printed("\n".join(("[過期] " if _expired(text) else "[有效] ") + text for text in hits[-5:]) if hits else "無舊卡")
 
 OFFICIAL_TIMEOUT = 8
+OFFICIAL_MAX_REDIRECTS = 5
+
+class OfficialUnsafe(Exception):
+    pass
+
+def _resolve_host(host, port):
+    return socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+
+def _blocked_ip(addr):
+    try:
+        ip = ipaddress.ip_address(str(addr).split("%")[0])
+    except ValueError:
+        return True
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return bool(ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_reserved
+                or ip.is_multicast or ip.is_unspecified or not ip.is_global)
+
+def _url_problem(url):
+    try:
+        parts = urllib.parse.urlsplit(url or "")
+        scheme = (parts.scheme or "").lower()
+        if scheme not in ("http", "https"): return "只准 http／https"
+        host = parts.hostname
+        if not host: return "缺少主機名稱"
+        port = parts.port or (443 if scheme == "https" else 80)
+    except ValueError as e:
+        return "URL 格式錯誤（%s）" % e
+    try:
+        infos = _resolve_host(host, port)
+    except Exception as e:
+        return "主機解析失敗（%s）" % type(e).__name__
+    if not infos: return "主機解析不到位址"
+    for info in infos:
+        try: addr = info[4][0]
+        except Exception: return "解析結果格式錯誤"
+        if _blocked_ip(addr): return "位址 %s 在禁止範圍（loopback／私有／link-local／保留／multicast／未指定）" % addr
+    return None
+
+class _SafeRedirect(urllib.request.HTTPRedirectHandler):
+    max_repeats = OFFICIAL_MAX_REDIRECTS
+    max_redirections = OFFICIAL_MAX_REDIRECTS
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        problem = _url_problem(newurl)
+        if problem:
+            raise OfficialUnsafe("轉址目的地不安全：%s（%s）" % (problem, newurl))
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+def _open_url(req, timeout):
+    return urllib.request.build_opener(_SafeRedirect()).open(req, timeout=timeout)
 OFFICIAL_REQUIRED_ERROR = """add 缺少 --official：除了 --quick 與純 不做／換題，每筆裁決都要帶官方軸證據。
   正確用法：add [--quick] --official <URL|none:理由> <verdict> <problem> <choice> <30|90|180>
   URL＝官方文件或 release notes 的網址（http/https，當場 GET 檢查）；沒有官方文件寫 none:<理由>，例如 none:無官方文件"""
@@ -130,11 +190,16 @@ def check_official(value):
         return ("none", v) if reason else (None, "--official none: 後面要寫理由（為什麼沒有官方文件）")
     if not re.match(r"\Ahttps?://[^\s/]+", v, re.I):
         return None, "--official 只收 http／https URL 或 none:<理由>，收到 %r" % v[:40]
+    problem = _url_problem(v)
+    if problem:
+        return None, "--official URL 被安全檢查拒絕（%s）：%s" % (problem, v[:120])
     req = urllib.request.Request(v, headers={"User-Agent": "wheel-registry/1 (official-proof check)"})
     try:
-        with urllib.request.urlopen(req, timeout=OFFICIAL_TIMEOUT) as resp:
+        with _open_url(req, OFFICIAL_TIMEOUT) as resp:
             resp.read(64)
         return "verified", v
+    except OfficialUnsafe as e:
+        return None, "--official URL 被安全檢查拒絕（%s）" % str(e)[:160]
     except urllib.error.HTTPError as e:
         if e.code in (401, 403, 429): return "unverified", v
         return None, "--official URL 取不到（HTTP %d）：%s" % (e.code, v)
@@ -148,7 +213,7 @@ GITHUB_REPO_RE = re.compile(
 CHOICE_TOKEN_RE = re.compile(r"[^\s，、；;（(【[）)】\]\`\"']+")
 REPO_VERDICTS = {"採用", "改用", "借鏡"}
 REPO_MIN_STARS, REPO_MAX_AGE_DAYS = 5000, 180
-EVIDENCE_ERROR = "缺少 --evidence：需要收據的裁決要帶至少一個 --evidence <收據內的 URL|none:理由>（可重複）"
+EVIDENCE_ERROR = "缺少 --evidence：需要收據的裁決要帶至少一個 --evidence <120 分鐘內未用收據 urls 內的 URL|none:理由>（可重複）"
 
 def _valid_repo(owner, repo):
     if owner in ("", ".", "..") or repo in ("", ".", ".."): return False
@@ -211,6 +276,15 @@ def repo_facts_problem(facts, choice):
         return "；".join(reasons) + "（%s）——首選欄要寫「警示」才放行" % vals
     return ""
 
+@contextlib.contextmanager
+def registry_lock():
+    path = ledger_path() + ".lock"
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "a+", encoding="utf-8") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        try: yield
+        finally: fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
 def cmd_add(args):
     args, quick, official, evidence_list, repo_facts, rest = list(args), False, None, [], None, []
     while args:
@@ -222,7 +296,7 @@ def cmd_add(args):
             if not args: return usage("add 的 --official 需要值：URL 或 none:<理由>")
             official = args.pop(0)
         elif a == "--evidence":
-            if not args: return usage("add 的 --evidence 需要值：收據內的 URL 或 none:<理由>")
+            if not args: return usage("add 的 --evidence 需要值：120 分鐘內未用收據 urls 內的 URL 或 none:<理由>")
             evidence_list.append(args.pop(0))
         else: rest.append(a)
     args = rest
@@ -238,8 +312,9 @@ def cmd_add(args):
     exempt = set(parts) <= set(NO_SEARCH_VERDICTS)
     mode, detail, receipt = "quick" if quick else "no-search" if exempt else "searched", "", None
     answered = 0
+    ev_urls = [str(ev).strip() for ev in evidence_list if (ev or "").strip() and not str(ev).strip().startswith("none:")]
     if not exempt:
-        if (receipt := fresh_receipt()) is None: bad.append(RECEIPT_ERROR % (RECEIPT_MAX_AGE_MIN, QUICK_FLAG))
+        if (receipt := fresh_receipt(ev_urls)) is None: bad.append(RECEIPT_ERROR % RECEIPT_MAX_AGE_MIN)
         else:
             answered, detail = receipt_summary(receipt)
             if answered == 0:
@@ -263,7 +338,7 @@ def cmd_add(args):
                     if v.startswith("none:"):
                         if not v[5:].strip(): bad.append("--evidence none: 後面要寫理由（不可空白）")
                     elif v not in urls:
-                        bad.append("--evidence %r 不在本次收據的 urls 裡：不接受猜的網址（收據 url 共 %d 筆）" % (v, len(urls)))
+                        bad.append("--evidence %r 不在 120 分鐘內未用收據的 urls 裡：不接受猜的網址" % (v,))
                     elif not re.match(r"\Ahttps?://", v, re.I):
                         bad.append("--evidence 只收 http/https URL 或 none:<理由>，收到 %r" % v[:60])
         if not bad and any(p in REPO_VERDICTS for p in parts):
@@ -287,9 +362,18 @@ def cmd_add(args):
     if bad: return emit(sys.stderr, "".join("wheel_registry: %s\n" % line for line in bad), 2)
     evidence = list(evidence_list) if (not exempt and evidence_list) else None
     row = [today().isoformat(), verdict, problem, choice, (today() + datetime.timedelta(days=int(days))).isoformat()]
-    try: append_row((path := registry_path()), row)
-    except OSError as e: return emit(sys.stderr, "wheel_registry: 寫不進 %s：%s\n" % (path, e), 1)
-    log_add(mode, verdict, problem, detail, receipt, official=official_field, official_status=official_status, evidence=evidence, repo_facts=repo_facts)
+    lock_ctx = registry_lock() if not exempt else None
+    if lock_ctx is not None: lock_ctx.__enter__()
+    try:
+        if not exempt:
+            again = fresh_receipt(ev_urls)
+            if again is None or (again or {}).get("ts") != (receipt or {}).get("ts"):
+                return emit(sys.stderr, "wheel_registry: 社群收據在等待網路查核期間已被其他登記使用或失效；請重跑 wheel_community.py 後再 add\n", 2)
+        try: append_row((path := registry_path()), row)
+        except OSError as e: return emit(sys.stderr, "wheel_registry: 寫不進 %s：%s\n" % (path, e), 1)
+        log_add(mode, verdict, problem, detail, receipt, official=official_field, official_status=official_status, evidence=evidence, repo_facts=repo_facts)
+    finally:
+        if lock_ctx is not None: lock_ctx.__exit__(None, None, None)
     if evidence:
         for ev in evidence:
             v = (ev or "").strip()

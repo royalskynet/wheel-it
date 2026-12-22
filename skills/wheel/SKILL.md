@@ -98,9 +98,9 @@ force 啟用時下一筆裁決只准膠水（禁止自造；pause 模式則先�
 收尾登記一行。`review_by`：快 30（AI／LLM／agent 工具、模型路由、記憶層、免費模型池）、中 90（一般套件、CLI、雲端服務）、慢 180（OS 原生機制、成熟框架、純流程決定）；跨領域取最快。
 
 ```bash
-python3 <本 skill 目錄>/scripts/wheel_registry.py add --official "<官方 URL 或 none:理由>" --evidence "<本次收據 urls 內的 URL 或 none:理由>" "<裁決>" "<問題一句>" "<首選>" <30|90|180>
+python3 <本 skill 目錄>/scripts/wheel_registry.py add --official "<官方 URL 或 none:理由>" --evidence "<120 分鐘內未用收據 urls 內的 URL 或 none:理由>" "<裁決>" "<問題一句>" "<首選>" <30|90|180>
 ```
-`add` 除了純 不做／換題 外都要 120 分鐘內、未用過的社群收據（一張放行一張卡；`--quick` 也要），且收據中有回應來源 0 個回 exit 2 請重跑、1 個記 degraded；沒有收據回 exit 2，補跑 `wheel_community.py`，不得用 `--quick` 或「設定／採用無警示」繞過。要收據的裁決都要 `--evidence`（可重複）：URL 必須逐字在該收據 urls 裡（不接受猜的網址），或 `none:理由`（不可空白）。裁決含 採用／改用／借鏡 且首選欄有 `owner/repo` 時，腳本向 GitHub API `/repos/owner/repo` 取星數、license、pushed_at、archived、html_url 寫進 `repo_facts` 並印出供卡片照抄；星數 <5000、已封存或 >180 天沒 push，首選欄要寫「警示」才放行（門檻為本 skill 自訂，非業界標準）；403／429／連不上印「專案數據：未取得，不得填數字」，404 回 exit 2；沒有 owner/repo 印「專案數據：無 repo，不得填星數」。`audit` 另印社群證據有網址／none／舊紀錄無此欄。`--official`（必填，與 `--quick` 順序不拘）是官方軸證據：除 `--quick` 與純 不做／換題 外每筆裁決都要帶（含無警示的 設定／採用）。值為 http/https URL（登記時當場 GET，逾時 8 秒；404／410／連不上回 exit 2；401／403／429 記為 unverified）或 `none:<理由>`（沒有官方文件，理由不可空白）。`audit` 子指令統計歷來登記的查證狀況，並多印一行官方軸統計（verified／unverified／none／舊紀錄無此欄）。
+`add` 除了純 不做／換題 外都要 120 分鐘內、未用過的社群收據（一張放行一張卡；`--quick` 也要），且收據中有回應來源 0 個回 exit 2 請重跑、1 個記 degraded；沒有收據回 exit 2，補跑 `wheel_community.py`，不得用 `--quick` 繞過。要收據的裁決都要 `--evidence`（可重複）：URL 必須逐字在所選 120 分鐘內未用收據 urls 裡（同題前一輪收據也可；不接受猜的網址或任何收據都沒出現的 URL），或 `none:理由`（不可空白）。裁決含 採用／改用／借鏡 且首選欄有 `owner/repo` 時，腳本向 GitHub API `/repos/owner/repo` 取星數、license、pushed_at、archived、html_url 寫進 `repo_facts` 並印出供卡片照抄；星數 <5000、已封存或 >180 天沒 push，首選欄要寫「警示」才放行（門檻為本 skill 自訂，非業界標準）；403／429／連不上印「專案數據：未取得，不得填數字」，404 回 exit 2；沒有 owner/repo 印「專案數據：無 repo，不得填星數」。`audit` 另印社群證據有網址／none／舊紀錄無此欄。官方 URL 只收 http／https，連線前解析全部位址並擋 loopback／私有／link-local／保留／multicast／未指定（含 IPv4／IPv6／IPv4-mapped），每次轉址也檢查、上限 5 次；並行 `add` 以檔案鎖在寫入前重驗收據，確保一收據只放行一張卡。`--official`（必填，與 `--quick` 順序不拘）是官方軸證據：除 `--quick` 與純 不做／換題 外每筆裁決都要帶（含無警示的 設定／採用）。值為 http/https URL（登記時當場 GET，逾時 8 秒；404／410／連不上回 exit 2；401／403／429 記為 unverified）或 `none:<理由>`（沒有官方文件，理由不可空白）。`audit` 子指令統計歷來登記的查證狀況，並多印一行官方軸統計（verified／unverified／none／舊紀錄無此欄）。
 裁決只用 §5 的 7 詞，混合用全形 `｜` 串接（`設定｜借鏡`），警示寫進首選欄。`check` 子指令檢查整本登記簿。
 
 ### 規則出處（有來源 vs 自行設計）
