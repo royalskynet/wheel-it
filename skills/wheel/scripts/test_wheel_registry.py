@@ -39,6 +39,7 @@ def run(*args, **kw):
     env.pop("WHEEL_REGISTRY", None)
     if kw.get("registry") is not None: env["WHEEL_REGISTRY"] = kw["registry"]
     env.pop("PYTHONPATH", None)
+    if kw.get("pythonpath") is not None: env["PYTHONPATH"] = kw["pythonpath"]
     env["WHEEL_FORCE"] = kw.get("force") or os.path.join(tempfile.gettempdir(), "wheel-test-no-force.json")
     if kw.get("home") is not None: env["HOME"] = env["USERPROFILE"] = kw["home"]
     if kw.get("github") is not None: env["WHEEL_GITHUB_API"] = kw["github"]
@@ -699,6 +700,39 @@ def test_help_documents_evidence_and_no_stale_exemption(fails, tmp, path, fj, le
     ok("首選欄無「警示」" not in text and "只含 不做／換題／設定／採用" not in text,
        "help has no stale exemption wording", fails)
     ok("--quick" in text and "仍要" in text, "help states --quick still needs receipt/evidence", fails)
+
+def test_no_fcntl_windows_lock_fallback(fails, tmp, path, fj, led):
+    moddir = os.path.join(tmp, "nofcntl"); os.makedirs(moddir)
+    write_rows(os.path.join(moddir, "fcntl.py"), ["raise ImportError('blocked fcntl')"])
+    reg = os.path.join(tmp, "reg.nofcntl.tsv")
+    write_rows(reg, [today() + "\t採用\toldcard\tfoo\t" + today(90)])
+    p = run("find", "oldcard", registry=reg, ledger=led, pythonpath=moddir)
+    ok(p.returncode == 0 and "[有效]" in p.stdout, "find works when import fcntl fails: rc=%s err=%r" % (p.returncode, p.stderr[:120]), fails)
+    eq(run("--help", raw=True, pythonpath=moddir).returncode, 0, "help works without fcntl", fails)
+    eq(run("check", registry=reg, pythonpath=moddir).returncode, 0, "check works without fcntl", fails)
+    eq(run("audit", registry=reg, ledger=led, pythonpath=moddir).returncode, 0, "audit works without fcntl", fails)
+    eq(run("force", "status", force=fj, pythonpath=moddir).returncode, 0, "force status works without fcntl", fails)
+    with open(os.path.join(moddir, "msvcrt.py"), "w", encoding="utf-8") as fh:
+        fh.write("import os\nLOG=os.path.join(os.path.dirname(__file__),'msvcrt.log')\n"
+                 "LK_LOCK=11\nLK_UNLCK=12\n"
+                 "def locking(fd, mode, n):\n"
+                 "    open(LOG,'a').write('%d:%d\\n' % (mode, n))\n")
+    led2 = os.path.join(tmp, "led.msvcrt.jsonl"); reg2 = os.path.join(tmp, "reg.msvcrt.tsv")
+    write_rows(led2, [receipt()])
+    p = run("add", "--official", "none:test", "--evidence", "none:test", "設定", "q", "c", 30,
+            registry=reg2, ledger=led2, pythonpath=moddir)
+    ok(p.returncode == 0, "add uses fake msvcrt lock when fcntl missing: rc=%s err=%r" % (p.returncode, p.stderr[:160]), fails)
+    calls = open(os.path.join(moddir, "msvcrt.log")).read().splitlines() if os.path.exists(os.path.join(moddir, "msvcrt.log")) else []
+    ok(any(c.startswith("11:") for c in calls) and any(c.startswith("12:") for c in calls),
+       "msvcrt lock and unlock were called: %r" % calls, fails)
+    nodir = os.path.join(tmp, "nolock"); os.makedirs(nodir)
+    write_rows(os.path.join(nodir, "fcntl.py"), ["raise ImportError('blocked fcntl')"])
+    led3 = os.path.join(tmp, "led.nolock.jsonl"); reg3 = os.path.join(tmp, "reg.nolock.tsv")
+    write_rows(led3, [receipt()])
+    p = run("add", "--official", "none:test", "--evidence", "none:test", "設定", "q", "c", 30,
+            registry=reg3, ledger=led3, pythonpath=nodir)
+    ok(p.returncode != 0 and not rows_of(reg3) and "鎖" in p.stderr,
+       "add fails clearly and writes no row when neither lock backend exists: rc=%s err=%r rows=%r" % (p.returncode, p.stderr[:160], rows_of(reg3)), fails)
 
 def main():
     fails = []

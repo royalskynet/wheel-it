@@ -313,6 +313,40 @@ def test_relax_two_three_five_and_full_title_match():
     rendered = wc.render(["sqlite database"], {"x": {"outcome": "ok", "items": [it]}})
     check(long_title[:110] in rendered and long_title not in rendered, "render truncates title to 110 chars for display")
 
+def test_relax_queue_round_robin_and_omitted():
+    q1 = "AI code review agent keeps finding new issues every round never converges"
+    q2 = "why is there an ENOENT in sqlite3 database while opening connection"
+    q3 = "validate env vars before running shell script with many extra words here"
+    assert len(wc.relax(q1)) >= 1 and len(wc.relax(q2)) >= 1 and len(wc.relax(q3)) >= 1
+    calls = []
+    def fn(q, n, r):
+        calls.append(q)
+        return []
+    rep = search_without_gh([q1, q2], 5, None, sources=(("x", fn),))["x"]
+    relaxed_sent = calls[2:]
+    check(len(relaxed_sent) == 2 and set(relaxed_sent) == {wc.relax(q1)[0], wc.relax(q2)[0]},
+          "two long phrasings share the two relaxed retries round-robin: %r" % relaxed_sent)
+    # one group keeps old behavior: first and second shortened candidate
+    calls.clear()
+    rep1 = search_without_gh([q1], 5, None, sources=(("x", fn),))["x"]
+    check(calls[1:] == wc.relax(q1)[:2] and not rep1.get("relax_omitted"),
+          "single group still sends both relaxed candidates: %r" % calls[1:])
+    # three groups: first two sent, third visibly omitted in report/receipt
+    calls.clear()
+    with tempfile.TemporaryDirectory() as tmpd:
+        led = os.path.join(tmpd, "l.jsonl"); old = os.environ.get("WHEEL_LEDGER"); os.environ["WHEEL_LEDGER"] = led
+        try:
+            rep3 = search_without_gh([q1, q2, q3], 5, None, sources=(("x", fn),))["x"]
+            entry = wc.write_receipt([q1, q2, q3], {"x": rep3})
+        finally:
+            if old is None: os.environ.pop("WHEEL_LEDGER", None)
+            else: os.environ["WHEEL_LEDGER"] = old
+        text = wc.render([q1, q2, q3], {"x": rep3})
+        check(calls[3:] == [wc.relax(q1)[0], wc.relax(q2)[0]], "three groups only send first two relaxed candidates: %r" % calls[3:])
+        check(rep3.get("relax_omitted") == [q3] and q3 in text and "未送出" in text,
+              "third group marked unsent in report/render: %r / %r" % (rep3.get("relax_omitted"), text[:160]))
+        check(entry["sources"]["x"].get("relax_omitted") == [q3], "third group marked unsent in receipt: %r" % (entry["sources"],))
+
 def main():
     for fn in (test_relax_shortens_long_english_and_skips_short_or_cjk, test_one_retries_shortened_phrasings_then_stops,
                test_too_long_outcome_and_merge_rules, test_src_so_asks_for_relevance,
@@ -323,7 +357,7 @@ def main():
                test_parallel_queries_overlap, test_results_print_before_receipt_write,
                test_gh_ready_caches_false, test_malformed_reddit_payload_falls_back_to_archive,
                test_receipt_records_dropped_unfiltered_all_urls, test_hn_relaxed_result_flag_and_warning,
-               test_relax_two_three_five_and_full_title_match):
+               test_relax_two_three_five_and_full_title_match, test_relax_queue_round_robin_and_omitted):
         try: fn()
         except Exception as e: FAILS.append("%s raised %r" % (fn.__name__, e))
     for f in FAILS: print("FAIL ", f)

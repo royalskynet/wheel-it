@@ -2,8 +2,16 @@
 """wheel registry — 輪子卡登記簿 CLI。標準庫單檔，五個 TAB 欄位：
 date、verdict、problem、choice、review_by；寫入時守語法，check 只回報不改寫。
 """
-import collections, contextlib, datetime, fcntl, io, ipaddress, json, os, pathlib, re, socket, sys
+import collections, contextlib, datetime, io, ipaddress, json, os, pathlib, re, socket, sys
 import urllib.error, urllib.parse, urllib.request
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
 
 VERDICTS, VERDICT_SEP, COLUMNS = ("不做", "換題", "設定", "採用", "改用", "借鏡", "自造"), "｜", 5
 VD, DAY_CHOICES, DATE_RE = " / ".join(VERDICTS), ("30", "90", "180"), re.compile(r"\A\d{4}-\d{2}-\d{2}\Z")
@@ -278,12 +286,29 @@ def repo_facts_problem(facts, choice):
 
 @contextlib.contextmanager
 def registry_lock():
+    if fcntl is None and msvcrt is None:
+        raise RuntimeError("系統沒有 fcntl 或 msvcrt 檔案鎖，拒絕在未上鎖下登記")
     path = ledger_path() + ".lock"
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "a+", encoding="utf-8") as fh:
-        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
-        try: yield
-        finally: fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+    with open(path, "a+b") as fh:
+        if fcntl is not None:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try: yield
+            finally: fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        else:
+            fh.seek(0, 2)
+            if fh.tell() == 0:
+                fh.write(b"0"); fh.flush()
+            fh.seek(0)
+            try:
+                msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+            except Exception as e:
+                raise RuntimeError("msvcrt 上鎖失敗：%s" % e)
+            try: yield
+            finally:
+                fh.seek(0)
+                with contextlib.suppress(Exception):
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
 
 def cmd_add(args):
     args, quick, official, evidence_list, repo_facts, rest = list(args), False, None, [], None, []
@@ -363,7 +388,10 @@ def cmd_add(args):
     evidence = list(evidence_list) if (not exempt and evidence_list) else None
     row = [today().isoformat(), verdict, problem, choice, (today() + datetime.timedelta(days=int(days))).isoformat()]
     lock_ctx = registry_lock() if not exempt else None
-    if lock_ctx is not None: lock_ctx.__enter__()
+    if lock_ctx is not None:
+        try: lock_ctx.__enter__()
+        except Exception as e:
+            return emit(sys.stderr, "wheel_registry: 無法取得檔案鎖（%s）；不在未上鎖下登記\n" % str(e)[:200], 2)
     try:
         if not exempt:
             again = fresh_receipt(ev_urls)

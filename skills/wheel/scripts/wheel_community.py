@@ -160,6 +160,23 @@ def relax(query):
         if cand and cand not in seen: out.append(cand); seen.add(cand)
     return out[:2]
 
+RELAX_RETRY_LIMIT = 2
+
+def relax_queue(queries, cap=RELAX_RETRY_LIMIT):
+    per = [(q, relax(q)) for q in queries]
+    rounds = max((len(rel) for _, rel in per), default=0)
+    pairs = []
+    for r in range(rounds):
+        for q, rel in per:
+            if r < len(rel):
+                c = rel[r]
+                if c and c not in queries and all(c != x for x, _ in pairs):
+                    pairs.append((c, q))
+    sent = pairs[:cap]
+    sent_orig = {orig for _, orig in sent}
+    omitted = [q for q, rel in per if rel and q not in sent_orig]
+    return sent, omitted
+
 def _outcome_exc(e):
     try: return outcome_of(e)
     except Exception: return "error"
@@ -191,7 +208,7 @@ def relevance_filter(items, query):
     scored.sort(key=lambda x: -x[0])
     return [it for _, it in scored], dropped
 
-def _source_search(fn, queries, limit, repo, allow_relax=True):
+def _source_search(fn, queries, limit, repo, allow_relax=True, meta=None):
     """原句＋縮短（＋HN 放寬）結果一律用『使用者原句』過濾；全部不對題→空/no-results。
     每來源最多 2 次縮短重查，只在所有說法都空（無錯誤）時。"""
     traces, errors, all_empty, dropped, raw_items = [], [], True, 0, 0
@@ -210,11 +227,9 @@ def _source_search(fn, queries, limit, repo, allow_relax=True):
             traces.append(("ok", kept, q))
     if errors or not all_empty or not queries: return traces, dropped, raw_items
     if allow_relax:
-        pairs = []
-        for q in queries:
-            for c in relax(q):
-                if c and c not in queries and all(c != x for x, _ in pairs): pairs.append((c, q))
-        for c, orig in pairs[:2]:
+        pairs, omitted = relax_queue(queries)
+        if meta is not None and omitted: meta["relax_omitted"] = list(omitted)
+        for c, orig in pairs:
             try: raw = fn(c, limit, repo) or []
             except Exception as e:
                 oc = str(e) if isinstance(e, RuntimeError) else _outcome_exc(e)
@@ -261,9 +276,11 @@ def search(queries, limit=5, repo=None, sources=SOURCES):
     gh_ready()
     unfiltered = any(CJK_RE.search(q or "") for q in queries)
     def run_source(name, fn):
-        traces, dropped, raw_items = _source_search(fn, queries, limit, repo, allow_relax=(name != "hn"))
+        meta = {}
+        traces, dropped, raw_items = _source_search(fn, queries, limit, repo, allow_relax=(name != "hn"), meta=meta)
         rep = summarize(traces, limit, dropped=dropped, unfiltered=unfiltered)
         if rep.get("used") and rep["used"] not in queries: rep["relaxed"] = True
+        if meta.get("relax_omitted"): rep["relax_omitted"] = list(meta["relax_omitted"])
         # 過濾後全空（有拿到結果但都不對題）→ no-results；純空才可能是 too-long
         if rep["outcome"] == "no-results" and dropped == 0 and raw_items == 0 and queries and all(is_too_long(q) for q in queries):
             rep["outcome"] = "too-long"
@@ -278,7 +295,8 @@ def write_receipt(queries, report, repo=None):
                    **({"used": r["used"]} if r.get("used") and r["used"] not in queries else {}),
                    **({"dropped": r["dropped"]} if r.get("dropped") else {}),
                    **({"unfiltered": True} if r.get("unfiltered") else {}),
-                   **({"relaxed": True} if r.get("relaxed") else {})}
+                   **({"relaxed": True} if r.get("relaxed") else {}),
+                   **({"relax_omitted": list(r["relax_omitted"])} if r.get("relax_omitted") else {})}
                for n, r in report.items()}
     entry=dict(kind="search",ts=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),queries=queries,
                  repo=repo, sources=sources,
@@ -288,11 +306,12 @@ def write_receipt(queries, report, repo=None):
     return entry
 
 def receipt_line(sources):
-    return "｜".join("%s %s%s%s%s%s%s" % (n, s["outcome"], (" %d" % s["n"]) if s["n"] else "",
+    return "｜".join("%s %s%s%s%s%s%s%s" % (n, s["outcome"], (" %d" % s["n"]) if s["n"] else "",
                                       " via " + s["via"] if s.get("via") else "",
                                       ' 縮「%s」' % s["used"] if s.get("used") else "",
                                       (" 丟%d" % s["dropped"]) if s.get("dropped") else "",
-                                      " unfiltered" if s.get("unfiltered") else "") for n, s in sources.items())
+                                      " unfiltered" if s.get("unfiltered") else "",
+                                      (" 未送出「%s」" % "、".join(s["relax_omitted"])) if s.get("relax_omitted") else "") for n, s in sources.items())
 
 def render(queries, report):
     out = ["查詢：" + " ｜ ".join(queries)]
@@ -306,6 +325,7 @@ def render(queries, report):
         if r["outcome"] == "no-results" and r.get("dropped"):
             out.append("- 有 %d 筆但都不對題（已依相關性過濾）" % r["dropped"])
         if r["outcome"] == "too-long": out.append("- 查詢太長，縮短後仍沒有結果：%s（%s）" % (TOO_LONG_HINT, "縮短為「%s」" % short[4:-1] if used and used not in queries else "原句"))
+        if r.get("relax_omitted"): out.append("- 縮短重查達上限（%d 次），未送出：%s" % (RELAX_RETRY_LIMIT, "、".join(r["relax_omitted"])))
         for it in r["items"]:
             meta = [m for m in (it["state"], "▲%s" % it["votes"] if it["votes"] is not None else "",
                                 "💬%s" % it["comments"] if it["comments"] is not None else "", it["date"]) if m]
