@@ -1,0 +1,25 @@
+{
+  "PreToolUse": [
+    {
+      "matcher": "^(exec|write|apply_patch|exit_plan_mode|skill)$",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "python3 \"${PLUGIN_ROOT:-${DEVIN_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT}}}/skills/wheel/scripts/devin_wheel_gate.py\"",
+          "timeout": 5
+        }
+      ]
+    }
+  ],
+  "UserPromptSubmit": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "python3 \"${PLUGIN_ROOT:-${DEVIN_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT}}}/skills/wheel/scripts/devin_wheel_gate.py\"",
+          "timeout": 5
+        }
+      ]
+    }
+  ]
+}

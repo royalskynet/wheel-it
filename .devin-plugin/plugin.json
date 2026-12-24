@@ -1,0 +1,17 @@
+{
+  "name": "wheel",
+  "version": "3.1.0",
+  "description": "Prior-art search before building: official docs, community consensus, and mature open-source wheels feed a seven-level verdict.",
+  "author": {
+    "name": "royalskynet"
+  },
+  "homepage": "https://github.com/royalskynet/wheel-it",
+  "repository": "https://github.com/royalskynet/wheel-it",
+  "license": "MIT",
+  "keywords": [
+    "prior-art",
+    "coding-agent",
+    "decision-support",
+    "open-source"
+  ]
+}
