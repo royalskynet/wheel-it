@@ -8,7 +8,7 @@ description: 找最好解法：動手前查三軸 prior-art（官方文檔／社
 位置：查自己的舊紀錄 → **wheel** →（自造或帶警示才）第二意見 → 動手。
 除錯題先驗元件歸屬（崩潰報告的行程名、實際 spawn 的執行檔）；「這麼大的問題竟沒官方修」通常是查錯上游。
 
-每次同時做：**決策**（官方＋社群＋輪子 → 做／不做／用誰）與 **輪子**（成熟方案清單、採用量、授權、維護；Quick 只跑這軸）。**逆向**（§3.5）情境需要或使用者要求，不是每次。
+每次同時做：**決策**（官方＋社群＋輪子 → 做／不做／用誰）與 **輪子**（成熟方案清單、採用量、授權、維護）；Quick 只省查詢數，仍要跑三軸。**逆向**（§3.5）情境需要或使用者要求，不是每次。
 
 ## 0. 先查之前的決定
 
@@ -31,16 +31,16 @@ python3 <本 skill 目錄>/scripts/wheel_registry.py find "<關鍵字1>" "<關�
 
 | 深度 | 何時 | 要跑 |
 |---|---|---|
-| Quick | 易回退的小腳本、版本號（除錯題不算 Quick） | 本機＋輪子軸，≤3 次查詢；登記用 `add --quick` |
-| Standard | 模組、新依賴、選型 | 本機＋官方＋輪子先跑；**社群軸按需**：候選 ≥2 難抉擇、首選帶警示、或官方說法與實測矛盾才跑 `wheel_community.py`；輪子只要進決選的 1–2 個有採用量 |
-| Full | 子系統、難回退 | 三軸＋讀首選原始碼＋查維護者 |
+| Quick | 易回退的小腳本、版本號（除錯題不算 Quick） | 本機＋官方＋社群＋輪子，≤3 次查詢；`add --quick` 只免 `--official`，仍要收據與 `--evidence` |
+| Standard | 模組、新依賴、選型 | 本機＋官方＋社群＋輪子都先跑（社群軸必查 `wheel_community.py`，不再按需）；輪子只要進決選的 1–2 個有採用量 |
+| Full | 子系統、難回退 | 三軸＋讀首選原始碼＋查維護者；數字照抄腳本輸出，查不到寫「查無」 |
 | Full＋逆向 | 目標是閉源產物 | Full＋§3.5 |
 
 ## 3. 三軸（能開 subagent 就並行，只回結論）
 
 - **本機**：`which`／`--help`／已裝依賴／原生設定能否直接解。
-- **官方**：文件 MCP（context7）、官方文件、release notes（版本號以 release 頁為準）；降級 `site:<官方域>` 網搜。
-- **社群**：`python3 <本 skill 目錄>/scripts/wheel_community.py "<問題或錯誤原文>" "<通用說法>" "<英文說法>"`，一次查 GitHub issues／PRs／Discussions、HN、Stack Overflow、Reddit 並留收據；需要社群查證的裁決沒有收據 `add` 不放行（豁免見 §7）。各來源印狀態：`ok`／`no-results` 是有回應，其餘（限流、被擋、連不上、略過）是沒回應，寫進「降級：」，不寫成「沒人提」。讀留言再下結論；幾組說法要換視角；對首選的反證只在帶警示或難回退時查；首選的文件說它建在誰上面就追一層。讀法、停止條件、中文社群與 Reddit 被擋時的補法 → [references/community.md](references/community.md)。
+- **官方**：文件 MCP（context7）、官方文件、release notes（版本號以 release 頁為準）；降級 `site:<官方域>` 網搜。查到的官方來源要寫進 `add --official`（§7）；沒有官方文件就寫 `none:<理由>`。
+- **社群**：`python3 <本 skill 目錄>/scripts/wheel_community.py "<問題或錯誤原文>" "<通用說法>" "<英文說法>"`，一次查 GitHub issues／PRs／Discussions、HN、Stack Overflow、Reddit 並留收據；需要社群查證的裁決沒有收據 `add` 不放行（豁免見 §7）。各來源印狀態：`ok`／`no-results` 是有回應（`ok`＝有結果且對題；`no-results`＝沒結果或結果全被相關性過濾），其餘（限流、被擋、連不上、略過、`too-long`）不是有回應，寫進「降級：」，不寫成「沒人提」。長句（英文 >3 詞）原句沒結果時腳本自動改用縮短的說法（約 5 詞、再約 3 詞，去停用詞）重查，輸出與收據標出實際用的那句；縮到底仍空且查詢太長（>6 詞，或中文去空白 >12 字）回 `too-long`——不是「沒人提」，改用 3–6 個關鍵詞重跑。所有結果（原句、縮短、HN 放寬）都用原句去停用詞後的詞過濾：標題至少命中 min(2, 原句有效詞數) 個不同詞才留（忽略大小寫/標點、簡單英文複數），全被濾掉回 `no-results`、收據記 `dropped`、輸出寫「有 N 筆但都不對題」；含中日韓字的查詢不過濾，收據與輸出標 `unfiltered`／「未過濾：含中日韓字」。讀留言再下結論；幾組說法要換視角；對首選的反證只在帶警示或難回退時查；首選的文件說它建在誰上面就追一層。讀法、停止條件、中文社群與 Reddit 被擋時的補法 → [references/community.md](references/community.md)。
 - **輪子**：`gh search repos "<q>" --sort stars --limit 10`、`gh search code "<API>"`、`npm view`／`pip index versions`／`brew search`。
 - **採用量**（只查進決選的 1–2 個，不是每個候選都查）：`curl -s "https://api.deps.dev/v3/projects/github.com%2F<owner>%2F<repo>"`（stars／授權／OpenSSF）；`https://api.npmjs.org/downloads/point/last-month/<pkg>`、`https://pypistats.org/api/packages/<pkg>/recent`；非套件看 release 下載數或 `brew info`；都沒有寫「採用量不明」。
 
@@ -87,7 +87,7 @@ force 啟用時下一筆裁決只准膠水（禁止自造；pause 模式則先�
 術語：<專業詞｜理論或論文＋URL｜跨域對應；Quick 可省>
 候選：<A ★n 下載/月 活躍/授權> ｜ <B …> ｜ 淘汰：<C：原因>
 官方：<URL 或 無>　社群共識：<一句＋URL（Standard 起兩個來源）；反證：<一句＋URL 或 查無>>
-收據：<wheel_community.py 印的收據行照抄；Quick／免查證裁決寫「免收據」>
+收據：<wheel_community.py 印的收據行照抄；只有純 不做／換題 寫「免收據」>
 社群計票：…（有做才寫）
 警示：<無 或 授權/活躍/難回退…>
 強制：<force on（來源）——沒開就省略這行>
@@ -98,9 +98,14 @@ force 啟用時下一筆裁決只准膠水（禁止自造；pause 模式則先�
 收尾登記一行。`review_by`：快 30（AI／LLM／agent 工具、模型路由、記憶層、免費模型池）、中 90（一般套件、CLI、雲端服務）、慢 180（OS 原生機制、成熟框架、純流程決定）；跨領域取最快。
 
 ```bash
-python3 <本 skill 目錄>/scripts/wheel_registry.py add "<裁決>" "<問題一句>" "<首選>" <30|90|180>
+python3 <本 skill 目錄>/scripts/wheel_registry.py add --official "<官方 URL 或 none:理由>" --evidence "<120 分鐘內未用收據 urls 內的 URL 或 none:理由>" "<裁決>" "<問題一句>" "<首選>" <30|90|180>
 ```
-`add` 要有 120 分鐘內的社群收據（一張收據放行一張卡），沒有回 exit 2：補跑社群軸，不改用 `--quick` 繞過。豁免三種：Quick 深度用 `add --quick …`；裁決只有 不做／換題；裁決只含 不做／換題／設定／採用 且首選欄未寫「警示」。含 改用／借鏡／自造 或首選帶警示都要收據。`audit` 子指令統計歷來登記的查證狀況。
+`add` 除了純 不做／換題 外都要 120 分鐘內、未用過的社群收據（一張放行一張卡；`--quick` 也要），且收據中有回應來源 0 個回 exit 2 請重跑、1 個記 degraded；沒有收據回 exit 2，補跑 `wheel_community.py`，不得用 `--quick` 繞過。要收據的裁決都要 `--evidence`（可重複）：URL 必須逐字在所選 120 分鐘內未用收據 urls 裡（同題前一輪收據也可；不接受猜的網址或任何收據都沒出現的 URL），或 `none:理由`（不可空白）。裁決含 採用／改用／借鏡 且首選欄有 `owner/repo` 時，腳本向 GitHub API `/repos/owner/repo` 取星數、license、pushed_at、archived、html_url 寫進 `repo_facts` 並印出供卡片照抄；星數 <5000、已封存或 >180 天沒 push，首選欄要寫「警示」才放行（門檻為本 skill 自訂，非業界標準）；403／429／連不上印「專案數據：未取得，不得填數字」，404 回 exit 2；沒有 owner/repo 印「專案數據：無 repo，不得填星數」。`audit` 另印社群證據有網址／none／舊紀錄無此欄。官方 URL 只收 http／https，連線前解析全部位址並擋 loopback／私有／link-local／保留／multicast／未指定（含 IPv4／IPv6／IPv4-mapped），每次轉址也檢查、上限 5 次；並行 `add` 以檔案鎖在寫入前重驗收據，確保一收據只放行一張卡。`--official`（必填，與 `--quick` 順序不拘）是官方軸證據：除 `--quick` 與純 不做／換題 外每筆裁決都要帶（含無警示的 設定／採用）。值為 http/https URL（登記時當場 GET，逾時 8 秒；404／410／連不上回 exit 2；401／403／429 記為 unverified）或 `none:<理由>`（沒有官方文件，理由不可空白）。`audit` 子指令統計歷來登記的查證狀況，並多印一行官方軸統計（verified／unverified／none／舊紀錄無此欄）。
 裁決只用 §5 的 7 詞，混合用全形 `｜` 串接（`設定｜借鏡`），警示寫進首選欄。`check` 子指令檢查整本登記簿。
 
+### 規則出處（有來源 vs 自行設計）
+
+- 有來源：社群軸由程式強制跑、論點要附查到的 URL、不猜網址、擋無來源數字、失敗與真空結果分開（F01–F17；例：F01 https://github.com/assafelovic/gpt-researcher/blob/972de01cdb27dd5008f165d54cf813189b2a2d2e/gpt_researcher/skills/researcher.py#L104 、F02 https://github.com/assafelovic/gpt-researcher/blob/972de01cdb27dd5008f165d54cf813189b2a2d2e/gpt_researcher/prompts.py#L310 、F05 https://github.com/mvanhorn/last30days-skill/blob/d95277f2d684b4004383158cd71772e82dfd5cdb/skills/last30days/SKILL.md#L86 、F06 同檔#L199 、F09 同檔#L187 ）。
+- 自行設計（非業界標準、無外部出處）：沒收據不准登記、120 分鐘一收據一卡、evidence 必須逐字在收據 urls、5000 星／180 天／未封存門檻、`repo_facts` 取 GitHub API 欄位格式。
+首選欄是本機路徑時請用 `./`、`../`、`~/`、`/` 開頭，腳本不當 GitHub 專案、不查 API；裸 `skills/foo`、`scripts/a.py` 仍照 owner/repo 查 API，404 時改寫成 `./` 開頭；GitHub 網址（含 .git、/tree、/blob、?、#）與裸 `github.com/owner/repo` 會取 owner/repo 查 API。
 腳本不在時 → 照 [references/manual-register.md](references/manual-register.md) 手動登記。
