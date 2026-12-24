@@ -362,10 +362,11 @@ def install_command(command):
 
 
 def new_paths(tool_name, tool_input):
+    """每個目標回一組候選路徑；全部候選都不存在才算新檔。"""
     if tool_name == "write":
-        return [str(tool_input.get("file_path") or tool_input.get("path") or "")]
+        return [[str(tool_input.get("file_path") or tool_input.get("path") or "")]]
     if tool_name == "apply_patch" or tool_name.endswith("apply_patch"):
-        return [path for text in strings(tool_input) for path in ADD_FILE.findall(text)]
+        return [[path] for text in strings(tool_input) for path in ADD_FILE.findall(text)]
     if tool_name == "exec":
         command = str(tool_input.get("command") or "")
         return adjusted_redirect_paths(command)
@@ -439,52 +440,67 @@ def resolve_cd(base, target):
     return os.path.join(base, target)
 
 
-def adjusted_redirect_paths(command):
-    segments = list(shell_segments(command))
-    if not segments:
-        return []
+MAX_CWDS = 16
 
+
+def merge_cwds(*groups):
+    """聯集各組可能的工作目錄；任一組不明或太多就整體不明。"""
+    if any(group is UNKNOWN_CD for group in groups):
+        return UNKNOWN_CD
+    merged = list(dict.fromkeys(cwd for group in groups for cwd in group))
+    return merged if len(merged) <= MAX_CWDS else UNKNOWN_CD
+
+
+def cd_cwds(cwds, target):
+    if target is UNKNOWN_CD:
+        return UNKNOWN_CD
+    if os.path.isabs(os.path.expandvars(os.path.expanduser(target))):
+        return [target]
+    if cwds is UNKNOWN_CD:
+        return UNKNOWN_CD
+    return merge_cwds([resolve_cd(cwd, target) for cwd in cwds])
+
+
+def adjusted_redirect_paths(command):
+    """每個寫入目標回一組候選路徑：cd 成敗不明時，兩個目錄都要算進去。"""
+    segments = list(shell_segments(command))
     pipe_separators = {"|", "|&"}
-    current_base = None
-    chain = True
-    cd_seen = False
-    pipeline_cwd = None
+    list_separators = pipe_separators | {"&&", "||"}
+    success = possible = [None]  # None = 原目錄；success 只算前段成功的情況
+    carried = None  # || 左側成功時會略過右側
+    pipeline_cwd = [None]
+    before_list = (success, possible)
     adjusted = []
     for index, (tokens, separator) in enumerate(segments):
         next_separator = segments[index + 1][1] if index + 1 < len(segments) else None
         in_pipeline = separator in pipe_separators or next_separator in pipe_separators
+        if separator not in list_separators:
+            before_list = (possible, possible)
 
         if separator in pipe_separators:
-            cwd = pipeline_cwd
+            cwds = pipeline_cwd
         else:
-            if index == 0 or not cd_seen:
-                cwd = None
-            elif chain and separator == "&&":
-                cwd = current_base
-            else:
-                cwd = UNKNOWN_CD
-                chain = False
-            if in_pipeline:
-                pipeline_cwd = cwd
+            cwds = success if separator == "&&" else possible
+            carried = success if separator == "||" else None
+            pipeline_cwd = cwds
 
         for path in segment_redirect_paths(tokens):
             expanded = os.path.expandvars(os.path.expanduser(path))
-            if os.path.isabs(expanded) or cwd is None:
-                adjusted.append(path)
-            elif cwd is not UNKNOWN_CD:
-                adjusted.append(os.path.join(cwd, path))
+            if os.path.isabs(expanded):
+                adjusted.append([path])
+            elif cwds is not UNKNOWN_CD:
+                adjusted.append([path if cwd is None else os.path.join(cwd, path) for cwd in cwds])
 
-        backgrounded = next_separator == "&"
-        if not in_pipeline and not backgrounded:
+        success = cwds
+        if not in_pipeline:
             target = cd_target(tokens)
-            if target is UNKNOWN_CD:
-                cd_seen = True
-                current_base = UNKNOWN_CD
-                chain = True
-            elif target is not None:
-                cd_seen = True
-                current_base = resolve_cd(cwd, target)
-                chain = True
+            if target is not None:
+                success = cd_cwds(cwds, target)
+                possible = merge_cwds(possible, success)
+        if carried is not None:
+            success = merge_cwds(carried, success)
+        if next_separator == "&":  # 整串 && / || 都在背景子 shell，不影響前景目錄
+            success, possible = before_list
     return adjusted
 
 
@@ -502,7 +518,7 @@ def is_gated(tool_name, tool_input, project_dir):
         return True
     if tool_name == "exec" and install_command(str(tool_input.get("command") or "")):
         return True
-    return any(is_new_source(path, project_dir) for path in new_paths(tool_name, tool_input))
+    return any(all(is_new_source(path, project_dir) for path in paths) for paths in new_paths(tool_name, tool_input))
 
 
 def block():

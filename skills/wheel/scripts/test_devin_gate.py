@@ -452,6 +452,25 @@ def main():
         rc, out, err = run_gate(payload("exec", {"command": cmd}), state, project)
         check(out == {}, "cd inside a pipeline does not change the parent directory")
 
+    cd_cases = [
+        ("cd app && sleep 1 & printf x > new.py", True, "a cd inside a backgrounded && list does not hide a foreground write"),
+        ("cd app && sleep 1 & printf x >> root.py", False, "a cd inside a backgrounded && list keeps the foreground directory"),
+        ("mkdir -p app && cd app\nprintf x > new.py", True, "a newline after cd still gates a file missing from both directories"),
+        ("mkdir -p app && cd app\nprintf x >> existing.py", False, "a newline after cd accepts a file found in the target directory"),
+        ("cd app\nprintf x >> root.py", False, "a newline after cd accepts a file found in the original directory"),
+        ("cd app || cd other && printf x >> existing.py", False, "|| keeps the directory reached by its left side"),
+        ('cd "$dir"\nprintf x > new.py', False, "an unknown cd before a newline stays unknown"),
+    ]
+    for cmd, blocked, label in cd_cases:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project = root / "project"
+            (project / "app").mkdir(parents=True)
+            (project / "app" / "existing.py").write_text("print(1)\n", encoding="utf-8")
+            (project / "root.py").write_text("print(1)\n", encoding="utf-8")
+            rc, out, err = run_gate(payload("exec", {"command": cmd}), root / "state", project)
+            check((out.get("decision") == "block") is blocked, label)
+
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         state = root / "state"
