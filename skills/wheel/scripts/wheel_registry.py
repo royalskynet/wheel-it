@@ -3,7 +3,7 @@
 date、verdict、problem、choice、review_by；寫入時守語法，check 只回報不改寫。
 """
 import collections, contextlib, datetime, io, ipaddress, json, os, pathlib, re, socket, sys
-import urllib.error, urllib.parse, urllib.request
+import http.client, urllib.error, urllib.parse, urllib.request
 try:
     import fcntl
 except ImportError:
@@ -182,8 +182,40 @@ class _SafeRedirect(urllib.request.HTTPRedirectHandler):
             raise OfficialUnsafe("轉址目的地不安全：%s（%s）" % (problem, newurl))
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
+def _connect_checked(address, timeout=None, source_address=None):
+    """解析一次、全部位址檢查過，再直接連那個位址；不讓連線時的第二次解析換成內部位址。"""
+    host, port = address
+    infos = _resolve_host(host, port)
+    if not infos: raise OSError("主機解析不到位址")
+    for info in infos:
+        if _blocked_ip(info[4][0]):
+            raise OfficialUnsafe("連線位址 %s 在禁止範圍" % info[4][0])
+    error = None
+    for info in infos:
+        try: return socket.create_connection(info[4][:2], timeout, source_address)
+        except OSError as e: error = e
+    raise error
+
+class _CheckedHTTP(http.client.HTTPConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _connect_checked
+
+class _CheckedHTTPS(http.client.HTTPSConnection):   # 憑證與 SNI 仍用原主機名稱驗證
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _connect_checked
+
+class _CheckedHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req): return self.do_open(_CheckedHTTP, req)
+
+class _CheckedHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req): return self.do_open(_CheckedHTTPS, req)
+
 def _open_url(req, timeout):
-    return urllib.request.build_opener(_SafeRedirect()).open(req, timeout=timeout)
+    # 不走 proxy：proxy 會自己解析主機，位址檢查就管不到
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _CheckedHTTPHandler(),
+                                       _CheckedHTTPSHandler(), _SafeRedirect()).open(req, timeout=timeout)
 OFFICIAL_REQUIRED_ERROR = """add 缺少 --official：除了 --quick 與純 不做／換題，每筆裁決都要帶官方軸證據。
   正確用法：add [--quick] --official <URL|none:理由> <verdict> <problem> <choice> <30|90|180>
   URL＝官方文件或 release notes 的網址（http/https，當場 GET 檢查）；沒有官方文件寫 none:<理由>，例如 none:無官方文件"""

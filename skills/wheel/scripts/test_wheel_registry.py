@@ -48,7 +48,7 @@ def run(*args, **kw):
         code = ("import sys, socket\n"
                 "sys.path.insert(0, %r)\n"
                 "import wheel_registry as wr\n"
-                "wr._resolve_host = lambda host, port: [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', port))]\n"
+                "wr._blocked_ip = lambda addr: False   # 測試伺服器就在 loopback；位址規則由 test_ssrf_* 另測\n"
                 "sys.exit(wr.main(['wheel_registry.py'] + sys.argv[1:]))\n") % os.path.dirname(CLI)
         cmd = [sys.executable, "-c", code] + [str(a) for a in args]
     else:
@@ -676,6 +676,39 @@ def test_ssrf_address_rules_redirect_with_injected_io(fails, tmp, path, fj, led)
         ok(wr.OFFICIAL_MAX_REDIRECTS == 5 and wr._SafeRedirect.max_redirections == 5, "redirect count capped", fails)
     finally:
         wr._resolve_host, wr._open_url = old_resolve, old_open
+
+def test_official_connection_uses_the_checked_address(fails, tmp, path, fj, led):
+    """DNS 第一次回公開位址、連線時換成 loopback：不可連到內部服務。"""
+    import http.server, socket as _sock, threading
+    hits = []
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.headers.get("Host")); self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
+        def log_message(self, *a): pass
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    old_resolve, old_blocked, old_getaddrinfo = wr._resolve_host, wr._blocked_ip, _sock.getaddrinfo
+    info = lambda a, p: [(_sock.AF_INET, _sock.SOCK_STREAM, 6, '', (a, p))]
+    calls = []
+    def rebind(host, p, *a, **k):
+        if host != "docs.example": return old_getaddrinfo(host, p, *a, **k)
+        calls.append(host)
+        return info("93.184.216.34" if len(calls) == 1 else "127.0.0.1", p)
+    try:
+        _sock.getaddrinfo = rebind
+        status, msg = wr.check_official("http://docs.example:%d/x" % port)
+        ok(status is None and "安全檢查" in msg, "DNS rebinding to loopback is refused: %r" % (msg,), fails)
+        eq(hits, [], "rebinding never reaches the internal service", fails)
+        # 檢查通過的位址就是實際連線的位址，Host 標頭仍是原主機名稱
+        _sock.getaddrinfo = old_getaddrinfo
+        wr._resolve_host = lambda host, p: info("127.0.0.1", p)
+        wr._blocked_ip = lambda addr: False
+        eq(wr.check_official("http://docs.example:%d/x" % port)[0], "verified", "connects to the address that was checked", fails)
+        eq(hits, ["docs.example:%d" % port], "original host name kept in the request", fails)
+    finally:
+        wr._resolve_host, wr._blocked_ip, _sock.getaddrinfo = old_resolve, old_blocked, old_getaddrinfo
+        server.shutdown(); server.server_close()
 
 def test_none_evidence_only_uses_latest_receipt(fails, tmp, path, fj, led):
     now = datetime.datetime.now(datetime.timezone.utc)
